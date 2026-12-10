@@ -1,0 +1,138 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Planner;
+
+internal interface IEntry
+{
+    Guid Id { get; }
+}
+
+internal sealed record Subtask(Guid Id, string Title, bool IsDone);
+
+internal sealed record ScheduleItem(Guid Id, string Title, DateOnly? ScheduledOn, DateOnly? DueOn,
+    DateOnly CreatedOn, DateTimeOffset CreatedAt, bool IsPriority, DateOnly? CompletedOn, Subtask[] Subtasks) : IEntry
+{
+    public DateOnly PriorityDate => ScheduledOn ?? CreatedOn;
+    public DateOnly SortDate => DueOn ?? ScheduledOn ?? CreatedOn;
+}
+
+internal sealed record Wish(Guid Id, string Title, string Body, bool IsDone, Guid? SourceIdeaId = null) : IEntry;
+
+internal abstract record WritingEntry(Guid Id, string Title, string Body,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt) : IEntry
+{
+    private readonly DateOnly? _storedDay;
+
+    protected WritingEntry(Guid id, string title, string body, DateTimeOffset? createdAt, DateOnly recordDate)
+        : this(id, title, body, createdAt) => _storedDay = recordDate == default ? null : recordDate;
+
+    // On a v1 journal the constructor captures the original Date. A persisted day (including
+    // an explicit unknown) survives later changes to Date, even when there is no timestamp.
+    public DateOnly? CreatedOn
+    {
+        get => CreatedAt is { } stamp && stamp != default ? DateOnly.FromDateTime(stamp.DateTime) : _storedDay;
+        init => _storedDay = value;
+    }
+}
+
+internal sealed record Idea(Guid Id, string Title, string Body, DateTimeOffset? CreatedAt = null)
+    : WritingEntry(Id, Title, Body, CreatedAt);
+internal sealed record JournalEntry(Guid Id, DateOnly Date, string Title, string Body, string Project,
+    string[] Tags, DateTimeOffset? CreatedAt = null) : WritingEntry(Id, Title, Body, CreatedAt, Date);
+
+internal sealed record PlannerData
+{
+    public int Version { get; init; } = 1;
+    public ScheduleItem[] Schedule { get; init; } = [];
+    public Wish[] Wishes { get; init; } = [];
+    public JournalEntry[] Journal { get; init; } = [];
+    public Idea[] Ideas { get; init; } = [];
+    public SavedLayout? Layout { get; init; }
+
+    public PlannerData Put(ScheduleItem item) => this with { Schedule = Upsert(Schedule, item) };
+    public PlannerData Put(Wish item) => this with { Wishes = Upsert(Wishes, item) };
+    public PlannerData Put(Idea item) => this with { Ideas = PutWriting(Ideas, item) };
+    public PlannerData Put(JournalEntry item) => this with { Journal = PutWriting(Journal, item) };
+
+    private static T[] PutWriting<T>(T[] items, T item) where T : WritingEntry
+    {
+        var original = Array.Find(items, entry => entry.Id == item.Id);
+        var saved = original is null
+            ? item with { CreatedAt = item.CreatedAt ?? DateTimeOffset.Now }
+            : item with { CreatedAt = original.CreatedAt, CreatedOn = original.CreatedOn };
+        return Upsert(items, saved);
+    }
+
+    public IEnumerable<ScheduleItem> Priority(DateOnly day, bool completed = false) => Schedule
+        .Where(item => item.IsPriority && (completed
+            ? item.CompletedOn is { } done && (done <= day || item.ScheduledOn == day)
+            : item.CompletedOn is null && item.PriorityDate <= day))
+        .OrderBy(item => item.SortDate).ThenBy(item => item.CreatedAt).ThenBy(item => item.Id);
+
+    private static T[] Upsert<T>(T[] items, T item) where T : IEntry =>
+        items.Any(existing => existing.Id == item.Id)
+            ? items.Select(existing => existing.Id == item.Id ? item : existing).ToArray()
+            : [.. items, item];
+}
+
+internal sealed class PlannerStore : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, IgnoreReadOnlyProperties = true };
+    private readonly FileStream _lock;
+    private readonly string _path;
+
+    public PlannerData Data { get; private set; }
+
+    public PlannerStore(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        _path = Path.Combine(directory, "planner.json");
+        try
+        {
+            _lock = new FileStream(Path.Combine(directory, "planner.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
+        {
+            throw new PlannerAlreadyOpenException(error);
+        }
+
+        try
+        {
+            Data = Load();
+        }
+        catch
+        {
+            _lock.Dispose();
+            throw;
+        }
+    }
+
+    private PlannerData Load()
+    {
+        if (!File.Exists(_path)) return new PlannerData();
+        using var file = File.OpenRead(_path);
+        var data = JsonSerializer.Deserialize<PlannerData>(file, JsonOptions);
+        if (data is null || data.Version != 1)
+            throw new InvalidDataException("지원하지 않는 기록 파일입니다.");
+        return data;
+    }
+
+    public void Update(Func<PlannerData, PlannerData> change)
+    {
+        var updated = change(Data);
+        var temporary = _path + ".tmp";
+        using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(file, updated, JsonOptions);
+            file.Flush(flushToDisk: true);
+        }
+        File.Move(temporary, _path, overwrite: true);
+        Data = updated;
+    }
+
+    public void Dispose() => _lock.Dispose();
+}
+
+internal sealed class PlannerAlreadyOpenException(IOException inner) : IOException("일정관리가 이미 열려 있습니다.", inner);

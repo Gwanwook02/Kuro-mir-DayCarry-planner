@@ -1,0 +1,346 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+
+namespace Planner;
+
+public partial class MainWindow
+{
+    private static readonly DateOnly LastMonth = new(DateOnly.MaxValue.Year, 12, 1);
+    private readonly Dictionary<DateOnly, DayCell> _cells = [];
+    private DispatcherTimer? _hold;
+
+    private sealed class DayCell : Border
+    {
+        public Border Highlight { get; } = new() { IsHitTestVisible = false, BorderBrush = Ui.Brush("Accent") };
+
+        public DayCell(UIElement content)
+        {
+            Focusable = true;
+            ClipToBounds = true;
+            var layers = new Grid();
+            layers.Children.Add(content);
+            layers.Children.Add(Highlight);
+            Child = layers;
+        }
+
+        // Each week and column gets an equal share, even when the previous size showed more titles.
+        protected override Size MeasureOverride(Size constraint)
+        {
+            base.MeasureOverride(constraint);
+            return default;
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
+    }
+
+    private void RefreshAgenda()
+    {
+        RenderCalendar();
+        RenderSidebars();
+    }
+
+    private void RenderCalendar()
+    {
+        StopHold();
+        _cells.Clear();
+        Days.Children.Clear();
+        Days.RowDefinitions.Clear();
+        if (Days.ColumnDefinitions.Count == 0)
+        {
+            for (var i = 0; i < 7; i++) Days.ColumnDefinitions.Add(new ColumnDefinition());
+            Days.Background = Ui.Brush("AgendaRail");
+            AgendaCanvas.SizeChanged += (_, e) => { if (e.WidthChanged) UpdatePriorityDateLabel(); };
+        }
+        MonthTitle.Text = $"{_month.Year}년 {_month.Month}월";
+        PreviousMonthButton.IsEnabled = _month > DateOnly.MinValue;
+        NextMonthButton.IsEnabled = _month < LastMonth;
+        var offset = (int)_month.DayOfWeek;
+        var dayCount = DateTime.DaysInMonth(_month.Year, _month.Month);
+        var weeks = (offset + dayCount + 6) / 7;
+        for (var i = 0; i < weeks; i++) Days.RowDefinitions.Add(new RowDefinition());
+        var schedules = _store.Data.Schedule.Where(item => item.ScheduledOn.HasValue)
+            .OrderBy(item => item.CreatedAt).ToLookup(item => item.ScheduledOn!.Value);
+        for (var i = 0; i < weeks * 7; i++)
+        {
+            var number = _month.DayNumber - offset + i;
+            var day = number >= 0 && number <= DateOnly.MaxValue.DayNumber ? DateOnly.FromDayNumber(number) : (DateOnly?)null;
+            var column = i % 7;
+            var row = i / 7;
+            var cell = day is { } date ? BuildDay(date, schedules[date].ToArray()) : new Border();
+            cell.Background = Ui.Brush(day == _today ? "AgendaCurrent" : column is 0 or 6 ? "AgendaWeekend" : "AgendaSurface");
+            cell.Margin = new Thickness(column == 0 ? 0 : 1, 0, 0, 0);
+            cell.BorderThickness = new Thickness(0, 1, 0, 0);
+            cell.BorderBrush = Ui.Brush(row == 0 ? "AgendaRule" : "AgendaRail");
+            Grid.SetColumn(cell, column);
+            Grid.SetRow(cell, row);
+            Days.Children.Add(cell);
+        }
+        if (CompactAgenda) ArrangePanes();
+    }
+
+    private DayCell BuildDay(DateOnly date, ScheduleItem[] items)
+    {
+        var dateLabel = Ui.Text(date.Day.ToString(), fontSize: 13);
+        dateLabel.FontWeight = FontWeights.Medium;
+        dateLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        var chip = new Border { Child = dateLabel, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left };
+        if (date == _today)
+        {
+            chip.Background = Ui.Brush("Accent");
+            dateLabel.Foreground = Ui.Brush("AccentInk");
+        }
+        else if (date.Month != _month.Month) dateLabel.Foreground = Ui.Brush("AgendaQuiet");
+        else if (date.DayOfWeek == DayOfWeek.Sunday) dateLabel.Foreground = Ui.Brush("AgendaSunday");
+
+        var content = new Grid { VerticalAlignment = VerticalAlignment.Top };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < 3; i++) content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.Children.Add(chip);
+        var events = new StackPanel();
+        Grid.SetRow(events, 1);
+        Grid.SetColumnSpan(events, 2);
+        content.Children.Add(events);
+        var frame = new DayCell(content);
+        AutomationProperties.SetName(frame, Ui.DateLabel(date));
+        AutomationProperties.SetHelpText(frame, "Enter로 날짜별 일정 열기, Space로 우선 목록 날짜 선택");
+        _cells.Add(date, frame);
+        MarkPriorityDate(date, frame);
+        frame.IsKeyboardFocusedChanged += (_, _) => MarkPriorityDate(date, frame);
+
+        var countLabel = Ui.Text("");
+        var more = Ui.Button(new Viewbox { Child = countLabel, StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Left }, () => ShowDay(date), "CellButton");
+        more.Foreground = Ui.Brush("Accent");
+        more.FontWeight = FontWeights.SemiBold;
+        more.Padding = new Thickness(0);
+        more.Visibility = Visibility.Collapsed;
+        content.Children.Add(more);
+        frame.SizeChanged += (_, e) =>
+        {
+            var height = Math.Max(0, e.NewSize.Height - frame.BorderThickness.Top);
+            var shortCell = height < 56;
+            var narrow = e.NewSize.Width < 65;
+            var side = shortCell || narrow ? 3 : 5;
+            var top = shortCell ? 0 : 4;
+            var bottom = shortCell ? 1 : 5;
+            content.Margin = new Thickness(side, top, side, bottom);
+            chip.Width = narrow ? 19 : 24;
+            chip.Height = Math.Min(height, shortCell ? 16 : 22);
+            dateLabel.FontSize = shortCell ? 11 : 13;
+
+            var rowHeight = shortCell ? 16 : 20;
+            var slots = Math.Max(0, (int)((height - top - chip.Height - bottom) / rowHeight));
+            var besideDate = slots <= 1 && items.Length > slots;
+            var visible = items.Length <= slots || besideDate ? Math.Min(items.Length, slots) : slots - 1;
+            while (events.Children.Count > visible) events.Children.RemoveAt(events.Children.Count - 1);
+            while (events.Children.Count < visible) events.Children.Add(CalendarEvent(items[events.Children.Count]));
+            foreach (Button button in events.Children) button.Height = rowHeight;
+
+            var hidden = items.Length - visible;
+            more.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (hidden == 0) return;
+            Grid.SetRow(more, besideDate ? 0 : 2);
+            Grid.SetColumn(more, besideDate ? 1 : 0);
+            Grid.SetColumnSpan(more, besideDate ? 1 : 2);
+            more.Height = besideDate ? chip.Height : rowHeight;
+            more.FontSize = besideDate && narrow ? 10 : 12;
+            countLabel.Text = $"+{hidden}개";
+            var description = $"{Ui.DateLabel(date)} 일정 {hidden}개 더 보기";
+            more.ToolTip = description;
+            AutomationProperties.SetName(more, description);
+        };
+
+        WireDayInput(frame, date);
+        return frame;
+    }
+
+    private void WireDayInput(DayCell frame, DateOnly date)
+    {
+        Point pressedAt = default;
+        frame.MouseLeftButtonDown += (_, e) =>
+        {
+            if (EditingLayout || Ui.StartedOnButton(e.OriginalSource)) return;
+            frame.Focus();
+            StopHold();
+            if (e.ClickCount == 2)
+            {
+                e.Handled = true;
+                ShowDay(date);
+                return;
+            }
+            pressedAt = e.GetPosition(frame);
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            timer.Tick += (_, _) =>
+            {
+                StopHold();
+                if (Mouse.LeftButton == MouseButtonState.Pressed && frame.IsMouseOver)
+                    SelectPriorityDay(date, followToday: false);
+            };
+            _hold = timer;
+            timer.Start();
+        };
+        frame.MouseMove += (_, e) =>
+        {
+            if (_hold is not null && (e.GetPosition(frame) - pressedAt).Length > 8) StopHold();
+        };
+        frame.PreviewMouseLeftButtonUp += (_, _) => StopHold();
+        frame.MouseLeave += (_, _) => StopHold();
+        frame.KeyDown += (_, e) =>
+        {
+            if (EditingLayout || !frame.IsKeyboardFocused) return;
+            if (e.Key == Key.Enter) ShowDay(date);
+            else if (e.Key == Key.Space) SelectPriorityDay(date, followToday: false);
+            else return;
+            e.Handled = true;
+        };
+    }
+
+    private Button CalendarEvent(ScheduleItem item)
+    {
+        var done = item.CompletedOn is not null;
+        var title = Ui.Text(item.Title, fontSize: 12);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        if (done)
+        {
+            title.Foreground = Ui.Brush("AgendaQuiet");
+            title.TextDecorations = TextDecorations.Strikethrough;
+        }
+        var button = Ui.Button(new Border { Child = title, BorderThickness = new Thickness(2, 0, 0, 0),
+            BorderBrush = Ui.Brush(done ? "AgendaQuiet" : item.IsPriority ? "Accent" : "AgendaEvent"), Padding = new Thickness(5, 0, 0, 0) },
+            () => new ScheduleEditor(this, _store, item, item.ScheduledOn, item.IsPriority, fromCalendar: true, Save).ShowDialog(), "CellButton");
+        button.Padding = new Thickness(0);
+        AutomationProperties.SetName(button, done ? $"{item.Title}, 완료" : item.Title);
+        button.ToolTip = done ? $"{item.Title} · {Ui.DateLabel(item.CompletedOn!.Value)} 완료" : item.Title;
+        return button;
+    }
+
+    private void MarkPriorityDate(DateOnly day, DayCell frame)
+    {
+        var focus = frame.IsKeyboardFocused ? 1 : 0;
+        var picked = day == _priorityDay && day != _today;
+        frame.Highlight.BorderThickness = new Thickness(focus, picked ? 2 : focus, focus, focus);
+    }
+
+    private void StopHold()
+    {
+        _hold?.Stop();
+        _hold = null;
+    }
+
+    private void SelectPriorityDay(DateOnly day, bool followToday)
+    {
+        var previous = _priorityDay;
+        _priorityDay = day;
+        _followingToday = followToday;
+        if (_cells.TryGetValue(previous, out var oldCell)) MarkPriorityDate(previous, oldCell);
+        if (_cells.TryGetValue(day, out var newCell)) MarkPriorityDate(day, newCell);
+        RenderSidebars();
+    }
+
+    private void RenderSidebars()
+    {
+        UpdatePriorityDateLabel();
+        TodayButton.Visibility = ShowingCurrentMonth && _priorityDay == _today ? Visibility.Collapsed : Visibility.Visible;
+        PriorityPreview.Children.Clear();
+        foreach (var item in _store.Data.Priority(_priorityDay))
+        {
+            var check = new CheckBox { IsChecked = false, Margin = new Thickness(0, 3, 2, 0), VerticalAlignment = VerticalAlignment.Top };
+            AutomationProperties.SetName(check, $"{item.Title} 완료");
+            check.Click += (_, _) =>
+            {
+                if (!Save(data => data.Put(item with { CompletedOn = Ui.Today }), this)) check.IsChecked = false;
+            };
+            var labels = new StackPanel();
+            labels.Children.Add(SideLabel(item.Title));
+            if (item.DueOn is { } due)
+            {
+                var detail = SideLabel($"마감 {Ui.ShortDate(due)}", "AgendaQuiet", 11);
+                detail.Margin = new Thickness(0, 2, 0, 0);
+                labels.Children.Add(detail);
+            }
+            var row = new DockPanel();
+            row.Children.Add(check);
+            row.Children.Add(labels);
+            AddSideRow(PriorityPreview, row);
+        }
+        if (PriorityPreview.Children.Count == 0)
+            AddSideRow(PriorityPreview, SideLabel("미완료 할 일이 없습니다.", "Muted", 13));
+
+        WishesPreview.Children.Clear();
+        foreach (var item in _store.Data.Wishes.Where(item => !item.IsDone))
+        {
+            var bullet = new Border { Width = 2, Height = 2, CornerRadius = new CornerRadius(1),
+                Background = Ui.Brush("AgendaQuiet"), Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            var row = new DockPanel();
+            row.Children.Add(bullet);
+            row.Children.Add(SideLabel(item.Title));
+            AddSideRow(WishesPreview, row);
+        }
+        if (WishesPreview.Children.Count == 0)
+            AddSideRow(WishesPreview, SideLabel("등록된 항목이 없습니다.", "Muted", 13));
+    }
+
+    internal void UpdatePriorityDateLabel()
+    {
+        var format = CompactAgenda ? "M.d (ddd)" : "M월 d일 (ddd)";
+        PriorityDate.Text = _priorityDay.ToString(format, CultureInfo.GetCultureInfo("ko-KR"));
+        PriorityDate.TextTrimming = TextTrimming.CharacterEllipsis;
+        var fullDate = Ui.DateLabel(_priorityDay);
+        PriorityDate.ToolTip = fullDate;
+        AutomationProperties.SetName(PriorityDate, fullDate);
+    }
+
+    private static TextBlock SideLabel(string text, string brush = "Ink", double size = 14)
+    {
+        var label = Ui.Text(text, fontSize: size);
+        label.Foreground = Ui.Brush(brush);
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.ToolTip = text;
+        AutomationProperties.SetName(label, text);
+        return label;
+    }
+
+    private static void AddSideRow(StackPanel list, UIElement content)
+    {
+        list.Children.Add(new Border { Child = content, BorderBrush = Ui.Brush("AgendaRail"),
+            BorderThickness = new Thickness(0, list.Children.Count == 0 ? 0 : 1, 0, 0), Padding = new Thickness(0, 7, 0, 7) });
+    }
+
+    private void ShowDay(DateOnly date) => new DayWindow(this, _store, date).ShowDialog();
+
+    private bool ShowingCurrentMonth => _month.Year == _today.Year && _month.Month == _today.Month;
+
+    private void PreviousMonth(object sender, RoutedEventArgs e) => StepMonth(-1);
+    private void NextMonth(object sender, RoutedEventArgs e) => StepMonth(1);
+
+    private void StepMonth(int step)
+    {
+        if ((step < 0 && _month == DateOnly.MinValue) || (step > 0 && _month == LastMonth)) return;
+        var target = _month.AddMonths(step);
+        UpdateToday();
+        ShowMonth(target);
+    }
+
+    private void GoToday(object sender, RoutedEventArgs e)
+    {
+        CloseOptions(restoreFocus: true);
+        UpdateToday();
+        ShowMonth(_today);
+    }
+
+    private void ShowMonth(DateOnly date)
+    {
+        _month = new DateOnly(date.Year, date.Month, 1);
+        _followingToday = ShowingCurrentMonth;
+        _priorityDay = _followingToday ? _today : _month;
+        SetTab(ScheduleTab, null);
+        RefreshAgenda();
+    }
+}

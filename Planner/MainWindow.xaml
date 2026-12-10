@@ -1,0 +1,108 @@
+<Window x:Class="Planner.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="나만의 일정관리" WindowStyle="None" ResizeMode="CanMinimize" Topmost="False"
+        Background="{StaticResource AgendaSurface}" Foreground="{StaticResource Ink}"
+        FontFamily="Segoe UI, Malgun Gothic" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        PreviewMouseDown="DismissMenuOutside" PreviewKeyDown="HandleWindowKey">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="46" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Border x:Name="WindowMoveArea" Background="{StaticResource AgendaBar}" BorderBrush="{StaticResource AgendaRule}"
+                BorderThickness="0,0,0,1" MouseLeftButtonDown="MoveWindow" MouseRightButtonUp="ShowWindowMenu">
+            <Grid Margin="5,0">
+                <StackPanel x:Name="Tabs" Orientation="Horizontal" HorizontalAlignment="Left" Margin="11,0,0,0" PreviewKeyDown="NavigateTabs">
+                    <Button x:Name="ScheduleTab" Style="{StaticResource BarButton}" Content="{StaticResource CalendarIcon}"
+                            ToolTip="일정" AutomationProperties.Name="일정" Click="ShowSchedule" />
+                    <Button x:Name="JournalTab" Style="{StaticResource BarButton}" Content="{StaticResource CodeIcon}"
+                            ToolTip="개발 일지" AutomationProperties.Name="개발 일지" Click="ShowJournal" />
+                    <Button x:Name="IdeasTab" Style="{StaticResource BarButton}" Content="{StaticResource BulbIcon}"
+                            ToolTip="아이디어" AutomationProperties.Name="아이디어" Click="ShowIdeas" />
+                </StackPanel>
+                <TextBlock x:Name="MonthTitle" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold"
+                           Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite" IsHitTestVisible="False" />
+                <StackPanel x:Name="BarActions" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,7,0">
+                    <StackPanel x:Name="MonthNavigation" Orientation="Horizontal">
+                        <Button x:Name="PreviousMonthButton" Style="{StaticResource BarButton}" Content="{StaticResource PreviousIcon}"
+                                ToolTip="이전 달" AutomationProperties.Name="이전 달" Click="PreviousMonth" />
+                        <Button x:Name="NextMonthButton" Style="{StaticResource BarButton}" Content="{StaticResource NextIcon}"
+                                ToolTip="다음 달" AutomationProperties.Name="다음 달" Click="NextMonth" />
+                    </StackPanel>
+                    <Button x:Name="OptionsButton" Style="{StaticResource BarButton}" Content="{StaticResource OptionsIcon}"
+                            ToolTip="추가 옵션" AutomationProperties.Name="추가 옵션" Click="ToggleOptions" />
+                </StackPanel>
+            </Grid>
+        </Border>
+        <Grid Grid.Row="1">
+            <Canvas x:Name="AgendaCanvas" Background="{StaticResource AgendaSurface}" ClipToBounds="True" SizeChanged="AgendaSizeChanged">
+                <Grid x:Name="CalendarPane" ClipToBounds="True" AutomationProperties.Name="월간 일정 기록">
+                    <Grid.RowDefinitions><RowDefinition Height="32" /><RowDefinition /></Grid.RowDefinitions>
+                    <UniformGrid x:Name="Weekdays" Rows="1" Columns="7" />
+                    <Grid x:Name="Days" Grid.Row="1" />
+                </Grid>
+                <Grid x:Name="PriorityPane" Background="Transparent" ClipToBounds="True">
+                    <Border x:Name="PriorityDivider" BorderBrush="{StaticResource AgendaRule}" BorderThickness="1,0,0,0" Padding="16,16,14,10">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                <Button x:Name="PriorityOpen" Content="우선 할 일" HorizontalAlignment="Left" Style="{StaticResource SectionHeadingButton}"
+                                        ToolTip="우선 할 일 목록 열기" AutomationProperties.Name="우선 할 일 목록 열기" Click="OpenPriority" />
+                                <TextBlock x:Name="PriorityDate" Grid.Column="1" TextAlignment="Right" TextTrimming="CharacterEllipsis" Margin="4,0,0,0"
+                                           Foreground="{StaticResource AgendaQuiet}" FontSize="12" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                            </Grid>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="PriorityPreview" /></ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+                <Grid x:Name="WishesPane" Background="Transparent" ClipToBounds="True">
+                    <Border x:Name="WishesDivider" BorderBrush="{StaticResource AgendaRule}" BorderThickness="1,1,0,0" Padding="16,16,14,10">
+                        <DockPanel>
+                            <Button x:Name="WishesOpen" DockPanel.Dock="Top" Content="하고 싶은 일" HorizontalAlignment="Left" Margin="0,0,0,10"
+                                    Style="{StaticResource SectionHeadingButton}" ToolTip="하고 싶은 일 목록 열기" AutomationProperties.Name="하고 싶은 일 목록 열기" Click="OpenWishes" />
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="WishesPreview" /></ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </Canvas>
+            <ContentControl x:Name="Workspace" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+        </Grid>
+        <Thumb x:Name="WindowGrip" Grid.Row="1" Style="{StaticResource DragGrip}" Visibility="Collapsed" Margin="0,0,2,2"
+               AutomationProperties.Name="창 크기 조절" DragStarted="StartWindowResize" DragDelta="ResizeWindow" />
+        <Border x:Name="MenuSurface" Grid.Row="1" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
+                Width="238" Margin="5,4,5,0" Padding="6" Background="{StaticResource AgendaMenu}" BorderBrush="{StaticResource AgendaRule}"
+                BorderThickness="1" CornerRadius="5" KeyboardNavigation.TabNavigation="Cycle">
+            <Grid>
+                <StackPanel x:Name="OptionsPage">
+                    <Button x:Name="SettingsButton" Content="설정" Style="{StaticResource AgendaMenuButton}" Click="OpenSettings" />
+                    <Button x:Name="TodayButton" Content="오늘로 이동" Style="{StaticResource AgendaMenuButton}" Click="GoToday" Visibility="Collapsed" />
+                </StackPanel>
+                <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+                    <DockPanel Margin="6,1,4,4">
+                        <Button Content="×" DockPanel.Dock="Right" Width="28" MinHeight="26" Padding="0" FontSize="18" Style="{StaticResource QuietButton}"
+                                ToolTip="설정 닫기" AutomationProperties.Name="설정 닫기" Click="CloseSettings" />
+                        <TextBlock Text="설정" Style="{StaticResource PaneTitle}" />
+                    </DockPanel>
+                    <Button x:Name="LayoutButton" Content="배치 편집" Style="{StaticResource AgendaMenuButton}" Click="BeginLayout" />
+                </StackPanel>
+                <StackPanel x:Name="LayoutPage" Margin="6,3" Visibility="Collapsed">
+                    <TextBlock Text="배치 편집" Style="{StaticResource PaneTitle}" Margin="0,0,0,8" />
+                    <StackPanel x:Name="LayoutFields">
+                        <DockPanel><TextBlock x:Name="CalendarWidthValue" DockPanel.Dock="Right" /><TextBlock Text="캘린더 너비" /></DockPanel>
+                        <Slider x:Name="CalendarWidthSlider" Minimum="60" Maximum="77" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,4,0,10"
+                                AutomationProperties.Name="캘린더 너비" ValueChanged="AdjustSplit" />
+                        <DockPanel><TextBlock x:Name="PriorityHeightValue" DockPanel.Dock="Right" /><TextBlock Text="우선 목록 높이" /></DockPanel>
+                        <Slider x:Name="PriorityHeightSlider" Minimum="45" Maximum="70" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,4,0,8"
+                                AutomationProperties.Name="우선 목록 높이" ValueChanged="AdjustSplit" />
+                    </StackPanel>
+                    <TextBlock x:Name="CompactLayoutHint" Text="넓은 화면에서 목록의 너비와 높이를 조절할 수 있습니다." TextWrapping="Wrap"
+                               Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,9" Visibility="Collapsed" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="CancelLayoutButton" Content="취소" Style="{StaticResource QuietButton}" Click="CancelLayout" />
+                        <Button x:Name="SaveLayoutButton" Content="저장" Foreground="{StaticResource Accent}" Style="{StaticResource QuietButton}" Click="SaveLayout" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
