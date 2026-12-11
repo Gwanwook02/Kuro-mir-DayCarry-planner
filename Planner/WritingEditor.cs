@@ -22,9 +22,26 @@ internal sealed class WritingEditor : PlannerDialog
     private readonly TextBox _tags = Ui.Input("도구·기술 태그");
     private readonly TextBlock _error = Ui.Text("", fontSize: 12);
     private readonly Draft _initial;
+    private readonly ComboBox _files=new();
+    private readonly FrameworkElement _fileField;
+    private Guid? _originalFile;
+    public Guid? SelectedFile => (_files.SelectedItem as ComboBoxItem)?.Tag as Guid?;
+    public void SetFiles(IEnumerable<WritingFile> files,Guid? selected)
+    {
+        _files.Items.Add(new ComboBoxItem {Content="미분류"});
+        _files.SelectedIndex=0;
+        foreach(var file in files)
+        {
+            var option=new ComboBoxItem { Content=file.Name,Tag=file.Id };
+            _files.Items.Add(option);
+            if(file.Id==selected) _files.SelectedItem=option;
+        }
+        _originalFile=SelectedFile;
+        _fileField.Visibility=_files.Items.Count>1?Visibility.Visible:Visibility.Collapsed;
+    }
 
     public Guid EntryId { get; }
-    public bool HasChanges => Current != _initial;
+    public bool HasChanges => Current != _initial || SelectedFile!=_originalFile;
     private Draft Current => new(_title.Text, _body.Text, _date.Text, _project.Text, _tags.Text);
 
     public WritingEditor(Window owner, bool journal, WritingEntry? entry,
@@ -94,6 +111,9 @@ internal sealed class WritingEditor : PlannerDialog
         _body.MinLines = 4;
         _body.MaxLines = 8;
         form.Children.Add(_body);
+        _fileField=TextWorkspace.Field("파일",_files,"WritingFileChoice");
+        _fileField.Visibility=Visibility.Collapsed;
+        form.Children.Add(_fileField);
         if (journal)
         {
             var metadata = new Grid { Margin = new Thickness(0, 12, 0, 0) };
@@ -167,13 +187,15 @@ internal sealed class WritingEditor : PlannerDialog
 
         var title = _entry is not null && draft.Title == _initial.Title ? _entry.Title : draft.Title.Trim();
         var body = _entry is not null && draft.Body == _initial.Body ? _entry.Body : draft.Body.Trim();
+        var fileId = SelectedFile;
         var saved = _save(data =>
         {
             var stamp = _entry is null ? _clock.GetLocalNow() : _entry.CreatedAt;
-            if (!_journal) return data.Put(new Idea(EntryId, title, body, stamp));
+            data = data.SetFileOpen(fileId, true);
+            if (!_journal) return data.Put(new Idea(EntryId, title, body, stamp) { FileId = fileId });
             var tags = draft.Tags.Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            return data.Put(new JournalEntry(EntryId, date!.Value, title, body, draft.Project.Trim(), tags, stamp));
+            return data.Put(new JournalEntry(EntryId, date!.Value, title, body, draft.Project.Trim(), tags, stamp) { FileId = fileId });
         }, this);
         if (saved) DialogResult = true;
         else _error.Text = "저장하지 못했습니다. 다시 시도하세요.";

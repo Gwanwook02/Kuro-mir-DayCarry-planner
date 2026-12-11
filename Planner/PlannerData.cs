@@ -10,20 +10,29 @@ internal interface IEntry
 }
 
 internal sealed record Subtask(Guid Id, string Title, bool IsDone);
+internal sealed record WritingFile(Guid Id, string Name, bool Journal, bool Open);
 
 internal sealed record ScheduleItem(Guid Id, string Title, DateOnly? ScheduledOn, DateOnly? DueOn,
     DateOnly CreatedOn, DateTimeOffset CreatedAt, bool IsPriority, DateOnly? CompletedOn, Subtask[] Subtasks) : IEntry
 {
     public DateOnly PriorityDate => ScheduledOn ?? CreatedOn;
     public DateOnly SortDate => DueOn ?? ScheduledOn ?? CreatedOn;
+    public bool SubtasksExpanded { get; init; }
+    public DateTimeOffset? CompletedAt { get; init; }
+    public string? TitleColor { get; init; }
 }
 
-internal sealed record Wish(Guid Id, string Title, string Body, bool IsDone, Guid? SourceIdeaId = null) : IEntry;
+internal sealed record Wish(Guid Id, string Title, string Body, bool IsDone, Guid? SourceIdeaId = null) : IEntry
+{
+    public Subtask[] Subtasks { get; init; } = [];
+    public bool SubtasksExpanded { get; init; }
+}
 
 internal abstract record WritingEntry(Guid Id, string Title, string Body,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt) : IEntry
 {
     private readonly DateOnly? _storedDay;
+    public Guid? FileId { get; init; }
 
     protected WritingEntry(Guid id, string title, string body, DateTimeOffset? createdAt, DateOnly recordDate)
         : this(id, title, body, createdAt) => _storedDay = recordDate == default ? null : recordDate;
@@ -50,8 +59,49 @@ internal sealed record PlannerData
     public JournalEntry[] Journal { get; init; } = [];
     public Idea[] Ideas { get; init; } = [];
     public SavedLayout? Layout { get; init; }
+    public Dictionary<DateOnly,string> DayColors { get; init; } = [];
+    public string? RecentColor { get; init; }
+    public WritingFile[] Files { get; init; } = [];
+    public Dictionary<string,Guid[]> Orders { get; init; } = [];
 
-    public PlannerData Put(ScheduleItem item) => this with { Schedule = Upsert(Schedule, item) };
+    public IEnumerable<T> Ordered<T>(string key, IEnumerable<T> rows) where T : IEntry
+    {
+        if (!Orders.TryGetValue(key,out var order)) return rows;
+        var ranks = order.Select((id,index)=>(id,index)).ToDictionary(pair=>pair.id,pair=>pair.index);
+        return rows.OrderBy(row=>ranks.GetValueOrDefault(row.Id,int.MaxValue));
+    }
+
+    public PlannerData Reorder(string key, Guid[] visible)
+    {
+        var queue = new Queue<Guid>(visible);
+        var members = visible.ToHashSet();
+        var merged = new List<Guid>();
+        foreach (var id in Orders.GetValueOrDefault(key) ?? [])
+            merged.Add(members.Contains(id) ? queue.Dequeue() : id);
+        merged.AddRange(queue);
+        return this with { Orders = new(Orders) { [key] = merged.ToArray() } };
+    }
+
+    public static string DayKey(DateOnly day) => $"day-{day:yyyy-MM-dd}";
+    public static string PriorityKey(bool done) => done ? "priority-done" : "priority";
+    public static string WishKey(bool done) => done ? "wishes-done" : "wishes";
+    public static string WritingKey(bool journal, Guid? fileId) =>
+        (journal ? "journal/" : "ideas/") + (fileId?.ToString() ?? "root");
+
+    public PlannerData SetFileOpen(Guid? fileId, bool open) =>
+        fileId is null ? this : this with
+        {
+            Files = Files.Select(file => file.Id == fileId ? file with { Open = open } : file).ToArray()
+        };
+
+    public PlannerData Put(ScheduleItem item)
+    {
+        var previous = Array.Find(Schedule, existing => existing.Id == item.Id);
+        DateTimeOffset? completedAt = null;
+        if (item.CompletedOn.HasValue)
+            completedAt = previous?.CompletedOn is null ? DateTimeOffset.Now : previous.CompletedAt;
+        return this with { Schedule = Upsert(Schedule, item with { CompletedAt = completedAt }) };
+    }
     public PlannerData Put(Wish item) => this with { Wishes = Upsert(Wishes, item) };
     public PlannerData Put(Idea item) => this with { Ideas = PutWriting(Ideas, item) };
     public PlannerData Put(JournalEntry item) => this with { Journal = PutWriting(Journal, item) };
@@ -69,6 +119,13 @@ internal sealed record PlannerData
         .Where(item => item.IsPriority && (completed
             ? item.CompletedOn is { } done && (done <= day || item.ScheduledOn == day)
             : item.CompletedOn is null && item.PriorityDate <= day))
+        .OrderBy(item => item.SortDate).ThenBy(item => item.CreatedAt).ThenBy(item => item.Id);
+
+    public static readonly TimeSpan CompletionDisplayTime = TimeSpan.FromHours(12);
+
+    public IEnumerable<ScheduleItem> AgendaPriority(DateOnly day, DateTimeOffset now) => Schedule
+        .Where(item => item.IsPriority && item.PriorityDate <= day &&
+            (item.CompletedOn is null || item.CompletedAt is { } stamp && now - stamp < CompletionDisplayTime))
         .OrderBy(item => item.SortDate).ThenBy(item => item.CreatedAt).ThenBy(item => item.Id);
 
     private static T[] Upsert<T>(T[] items, T item) where T : IEntry =>

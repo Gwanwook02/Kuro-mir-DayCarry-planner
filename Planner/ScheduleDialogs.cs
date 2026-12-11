@@ -12,6 +12,7 @@ internal sealed class DayWindow : PlannerDialog
     private readonly MainWindow _main;
     private readonly PlannerStore _store;
     private readonly DateOnly _day;
+    private readonly ColorPalette _background;
     private readonly StackPanel _items = new();
 
     public DayWindow(MainWindow main, PlannerStore store, DateOnly day) : base(main, "날짜별 일정", 510, 475)
@@ -23,6 +24,17 @@ internal sealed class DayWindow : PlannerDialog
         var body = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
         body.Children.Add(header);
+        _background = new ColorPalette(this,"날짜 배경색",store.Data.DayColors.GetValueOrDefault(day),()=>store.Data.RecentColor);
+        DockPanel.SetDock(_background,Dock.Top);
+        body.Children.Add(_background);
+        var close = Ui.Actions(Ui.Button("닫기",()=>
+        {
+            if (_background.Changed && _background.Selected is { } color &&
+                !_main.Save(data=>data with { DayColors = new(data.DayColors){[day]=color}, RecentColor=color },this)) return;
+            Close();
+        }));
+        DockPanel.SetDock(close,Dock.Bottom);
+        body.Children.Add(close);
         body.Children.Add(Ui.Scroll(_items));
         SetContent(body);
         Render();
@@ -31,12 +43,18 @@ internal sealed class DayWindow : PlannerDialog
     private void Render()
     {
         _items.Children.Clear();
-        foreach (var item in _store.Data.Schedule.Where(item => item.ScheduledOn == _day).OrderBy(item => item.CreatedAt))
+        _background.Refresh();
+        var key = PlannerData.DayKey(_day);
+        var scheduled = _store.Data.Schedule.Where(item => item.ScheduledOn == _day).OrderBy(item => item.CreatedAt);
+        var items = _store.Data.Ordered(key, scheduled).ToArray();
+        var sort = SortableRows.For(key, items, _main, this, Render);
+        foreach (var item in items)
         {
             var row = Ui.Button(item.CompletedOn is null ? item.Title : $"✓ {item.Title}", () => Edit(item), "QuietButton");
             row.HorizontalContentAlignment = HorizontalAlignment.Left;
             row.ToolTip = Ui.ScheduleDetail(item);
-            _items.Children.Add(Ui.Row(row));
+            if (ColorPalette.Ink(item.TitleColor) is { } ink) row.Foreground=ink;
+            _items.Children.Add(Ui.Row(sort.Row(item.Id,row)));
         }
         if (_items.Children.Count == 0) _items.Children.Add(Ui.Text("등록된 일정이 없습니다.", "MutedText"));
     }
@@ -56,8 +74,8 @@ internal sealed class ScheduleEditor : PlannerDialog
     private readonly TextBox _due;
     private readonly CheckBox _priority;
     private readonly CheckBox? _completed;
-    private readonly StackPanel _subtaskList = new();
-    private readonly List<(Guid Id, TextBox Text, CheckBox Done)> _subtasks = [];
+    private readonly SubtaskEditor _subtasks;
+    private readonly ColorPalette _titleColor;
     private readonly Func<Func<PlannerData, PlannerData>, Window, bool> _save;
     private readonly TextBlock _error = Ui.Text("", "MutedText");
     private bool _closed;
@@ -75,6 +93,8 @@ internal sealed class ScheduleEditor : PlannerDialog
             Margin = new Thickness(0, 4, 0, 10) };
         var fields = new StackPanel();
         fields.Children.Add(Ui.Field("제목", _title));
+        _titleColor=new ColorPalette(this,"일정 제목색",item?.TitleColor,()=>store.Data.RecentColor);
+        fields.Children.Add(_titleColor);
         var dates = new Grid();
         dates.ColumnDefinitions.Add(new ColumnDefinition());
         dates.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
@@ -95,10 +115,8 @@ internal sealed class ScheduleEditor : PlannerDialog
             fields.Children.Add(_completed);
         }
 
-        fields.Children.Add(Ui.Header(Ui.Text("세부 작업", "PaneTitle"),
-            Ui.Button("세부 작업 추가", () => AddSubtask(new Subtask(Guid.NewGuid(), "", false), focus: true))));
-        fields.Children.Add(_subtaskList);
-        foreach (var subtask in _item?.Subtasks ?? []) AddSubtask(subtask, focus: false);
+        _subtasks = new SubtaskEditor(_item?.Subtasks ?? []);
+        fields.Children.Add(_subtasks);
 
         _error.Foreground = Ui.Brush("Accent");
         _error.TextWrapping = TextWrapping.Wrap;
@@ -120,31 +138,6 @@ internal sealed class ScheduleEditor : PlannerDialog
             Closed += (_, _) => _closed = true;
             Deactivated += (_, _) => CheckForeground();
             SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(ActivationMessage);
-        }
-    }
-
-    private void AddSubtask(Subtask item, bool focus)
-    {
-        var text = Ui.Input("세부 작업 내용", item.Title);
-        var done = new CheckBox { IsChecked = item.IsDone, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(done, "세부 작업 완료");
-        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-        var remove = Ui.Button("삭제", () =>
-        {
-            _subtasks.RemoveAll(field => field.Id == item.Id);
-            _subtaskList.Children.Remove(row);
-        }, "QuietButton");
-        remove.Margin = new Thickness(5, 0, 0, 0);
-        DockPanel.SetDock(remove, Dock.Right);
-        row.Children.Add(remove);
-        row.Children.Add(done);
-        row.Children.Add(text);
-        _subtaskList.Children.Add(row);
-        _subtasks.Add((item.Id, text, done));
-        if (focus)
-        {
-            row.BringIntoView();
-            text.Focus();
         }
     }
 
@@ -175,9 +168,8 @@ internal sealed class ScheduleEditor : PlannerDialog
 
         var item = new ScheduleItem(_item?.Id ?? Guid.NewGuid(), title, scheduled, due, _item?.CreatedOn ?? Ui.Today,
             _item?.CreatedAt ?? DateTimeOffset.Now, priority, _completed?.IsChecked == true ? _item?.CompletedOn ?? Ui.Today : null,
-            _subtasks.Where(field => !string.IsNullOrWhiteSpace(field.Text.Text))
-                .Select(field => new Subtask(field.Id, field.Text.Text.Trim(), field.Done.IsChecked == true)).ToArray());
-        if (_save(data => data.Put(item), this)) DialogResult = true;
+            _subtasks.Read()) { SubtasksExpanded = _item?.SubtasksExpanded ?? false, TitleColor=_titleColor.Selected };
+        if (_save(data => data.Put(item) with { RecentColor=_titleColor.Changed?_titleColor.Selected:data.RecentColor }, this)) DialogResult = true;
     }
 
     private void Fail(string message, TextBox control)
@@ -260,7 +252,10 @@ internal sealed class PriorityWindow : PlannerDialog
     private void Render()
     {
         _items.Children.Clear();
-        foreach (var item in _store.Data.Priority(_day, _done))
+        var key = PlannerData.PriorityKey(_done);
+        var items = _store.Data.Ordered(key, _store.Data.Priority(_day, _done)).ToArray();
+        var sort = SortableRows.For(key, items, _main, this, Render);
+        foreach (var item in items)
         {
             var block = new StackPanel();
             var title = Ui.Text(item.Title);
@@ -271,8 +266,14 @@ internal sealed class PriorityWindow : PlannerDialog
             edit.Padding = new Thickness(3, 3, 0, 3);
             var check = new CheckBox { IsChecked = item.CompletedOn is not null, VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(check, $"{item.Title} 완료");
-            check.Click += (_, _) => Update(item with { CompletedOn = check.IsChecked == true ? Ui.Today : null }, check);
+            void ToggleDone(object sender, RoutedEventArgs e) =>
+                Update(item with { CompletedOn = check.IsChecked == true ? Ui.Today : null });
+            check.Checked += ToggleDone;
+            check.Unchecked += ToggleDone;
             var row = new DockPanel();
+            if (item.Subtasks.Length > 0)
+                SubtaskThread.AddToggle(row, item.Title, item.SubtasksExpanded,
+                    () => Update(item with { SubtasksExpanded = !item.SubtasksExpanded }));
             row.Children.Add(check);
             row.Children.Add(edit);
             block.Children.Add(row);
@@ -285,30 +286,21 @@ internal sealed class PriorityWindow : PlannerDialog
                 note.TextWrapping = TextWrapping.Wrap;
                 block.Children.Add(note);
             }
-            foreach (var subtask in item.Subtasks)
-            {
-                var text = Ui.Text(subtask.Title);
-                text.TextWrapping = TextWrapping.Wrap;
-                var task = new CheckBox { Content = text, IsChecked = subtask.IsDone, Margin = new Thickness(26, 3, 0, 4) };
-                task.Click += (_, _) =>
+            if (item.SubtasksExpanded)
+                SubtaskThread.AddSteps(block, item.Subtasks, (id, done) =>
                 {
-                    var tasks = item.Subtasks.Select(existing => existing.Id == subtask.Id
-                        ? existing with { IsDone = task.IsChecked == true } : existing).ToArray();
-                    Update(item with { Subtasks = tasks }, task);
-                };
-                block.Children.Add(task);
-            }
-            _items.Children.Add(Ui.Row(block));
+                    var tasks = item.Subtasks.Select(s => s.Id == id ? s with { IsDone = done } : s).ToArray();
+                    Update(item with { Subtasks = tasks });
+                });
+            _items.Children.Add(Ui.Row(sort.Row(item.Id,block)));
         }
         if (_items.Children.Count == 0)
             _items.Children.Add(Ui.Text(_done ? "완료된 할 일이 없습니다." : "미완료 할 일이 없습니다.", "MutedText"));
     }
 
-    private void Update(ScheduleItem item, CheckBox source)
+    private void Update(ScheduleItem item)
     {
-        if (_main.Save(data => data.Put(item), this))
-            Render();
-        else
-            source.IsChecked = source.IsChecked != true;
+        _main.Save(data => data.Put(item), this);
+        Render();
     }
 }

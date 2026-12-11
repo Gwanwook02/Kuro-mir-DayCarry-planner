@@ -27,8 +27,9 @@ internal sealed class TextWorkspace : Grid
     private readonly Border _detail;
     private WritingEditor? _editor;
     private bool _updating;
+    private Guid? _activeFile;
 
-    private WritingEntry? Selected => (_list.SelectedItem as ListBoxItem)?.Tag as WritingEntry;
+    private WritingEntry? Selected { get; set; }
     public bool HasChanges => _editor?.HasChanges == true;
 
     public TextWorkspace(MainWindow main, PlannerStore store, bool journal)
@@ -46,7 +47,14 @@ internal sealed class TextWorkspace : Grid
         Children.Add(_detail);
         ArrangeReading(new Size(800, 600));
         SizeChanged += (_, e) => ArrangeReading(e.NewSize);
-        _list.SelectionChanged += (_, _) => { if (!_updating) ShowSelection(); };
+        _list.SelectionChanged += (_, _) =>
+        {
+            if (_updating) return;
+            if ((_list.SelectedItem as ListBoxItem)?.Tag is not WritingEntry entry) return;
+            Selected = entry;
+            _activeFile = entry.FileId;
+            ShowSelection();
+        };
         _search.TextChanged += (_, _) => RefreshList();
         _projects.SelectionChanged += (_, _) => RefreshList();
         _tags.SelectionChanged += (_, _) => RefreshList();
@@ -71,8 +79,15 @@ internal sealed class TextWorkspace : Grid
 
     private UIElement BuildList()
     {
-        var header = Ui.Header(Ui.Text(_journal ? "개발 일지" : "아이디어", "PaneTitle", 14),
-            ReadingAction(_journal ? "새 일지" : "새 아이디어", "WritingNew", () => OpenEditor(null)));
+        var actions=new StackPanel { Orientation=Orientation.Horizontal };
+        var fileButton=ReadingAction("새 파일","WritingNewFile",CreateFile);
+        fileButton.ToolTip="새 파일";
+        fileButton.Content=new System.Windows.Shapes.Path {
+            Data=System.Windows.Media.Geometry.Parse("M2,1 L12,1 16,5 16,19 2,19 Z M12,1 V5 H16 M5,12 H13 M9,8 V16"),
+            Stroke=Ui.Brush("Accent"),StrokeThickness=1.3 };
+        actions.Children.Add(fileButton);
+        actions.Children.Add(ReadingAction(_journal ? "새 일지" : "새 아이디어", "WritingNew", () => OpenEditor(null)));
+        var header = Ui.Header(Ui.Text(_journal ? "개발 일지" : "아이디어", "PaneTitle", 14),actions);
         header.Margin = new Thickness(5, 0, 0, 6);
         var panel = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
@@ -123,7 +138,10 @@ internal sealed class TextWorkspace : Grid
         AutomationProperties.SetAutomationId(_heading, "WritingDetailTitle");
         AutomationProperties.SetAutomationId(_created, "WritingDetailCreatedOn");
         AutomationProperties.SetAutomationId(_body, "WritingDetailBody");
-        var header = Ui.Header(_heading, ReadingAction("수정", "WritingEdit", () => OpenEditor(Selected)));
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        actions.Children.Add(ReadingAction("수정", "WritingEdit", () => OpenEditor(Selected)));
+        actions.Children.Add(ReadingAction("삭제", "WritingDelete", DeleteSelection));
+        var header = Ui.Header(_heading, actions);
         header.Margin = new Thickness(0);
         _article.Children.Add(header);
         var byline = new WrapPanel { Margin = new Thickness(0, 4, 0, 15) };
@@ -202,13 +220,73 @@ internal sealed class TextWorkspace : Grid
             .OrderByDescending(entry => entry.Date).ThenByDescending(entry => entry.CreatedAt);
     }
 
+    private void CreateFile()
+    {
+        var dialog = new CreateFileDialog(_main, WorkspaceFiles.Select(file => file.Name));
+        if (dialog.ShowDialog() != true) return;
+        var file = new WritingFile(Guid.NewGuid(), dialog.FileName, _journal, true);
+        if (!_main.Save(data => data with { Files = [..data.Files, file] }, _main)) return;
+        _activeFile = file.Id;
+        Selected = null;
+        RefreshList();
+    }
+
+    private IEnumerable<WritingFile> WorkspaceFiles => _store.Data.Files.Where(file => file.Journal == _journal);
+
     private void RefreshList(Guid? preferred = null)
     {
         if (_updating) return;
-        _updating = true;
         preferred ??= Selected?.Id;
-        _list.Items.Clear();
-        foreach (var entry in MatchingRecords())
+        var records = MatchingRecords().ToLookup(entry => entry.FileId);
+        _updating = true;
+        try
+        {
+            _list.Items.Clear();
+            foreach (var file in WorkspaceFiles)
+            {
+                _list.Items.Add(BuildFileHeader(file));
+                if (file.Open) AddRecordRows(file.Id, records[file.Id]);
+            }
+            AddRecordRows(null, records[null]);
+            RestoreSelection(records.SelectMany(bucket => bucket).FirstOrDefault(entry => entry.Id == preferred));
+        }
+        finally { _updating = false; }
+        ShowSelection();
+        if (_list.SelectedItem is { } selected) _list.ScrollIntoView(selected);
+    }
+
+    private ListBoxItem BuildFileHeader(WritingFile file)
+    {
+        var button = ReadingAction(file.Name, "WritingFile", () =>
+        {
+            if (!_main.Save(data => data.SetFileOpen(file.Id, !file.Open), _main)) return;
+            _activeFile = file.Id;
+            RefreshList();
+        });
+        var label = new StackPanel { Orientation = Orientation.Horizontal };
+        var outline = file.Open
+            ? "M1,14 V3 H7 L9,5 H16 V7 M1,14 L4,7 H19 L16,14 Z"
+            : "M1,14 V3 H7 L9,5 H17 V14 Z";
+        label.Children.Add(new System.Windows.Shapes.Path
+        {
+            Data = System.Windows.Media.Geometry.Parse(outline), Stroke = Ui.Brush("Muted"),
+            StrokeThickness = 1.3, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0)
+        });
+        label.Children.Add(Ui.Text(file.Name, file.Id == _activeFile ? "PaneTitle" : "MutedText"));
+        button.Content = label;
+        button.HorizontalContentAlignment = HorizontalAlignment.Left;
+        AutomationProperties.SetHelpText(button, file.Open ? "펼쳐짐" : "접힘");
+        var header = new ListBoxItem { Content = button, HorizontalContentAlignment = HorizontalAlignment.Stretch, Focusable = false };
+        AutomationProperties.SetName(header, file.Name);
+        return header;
+    }
+
+    private void AddRecordRows(Guid? fileId, IEnumerable<WritingEntry> records)
+    {
+        var key = PlannerData.WritingKey(_journal, fileId);
+        var group = _store.Data.Ordered(key, records).ToArray();
+        var sort = SortableRows.For(key, group, _main, _main, () => RefreshList());
+        foreach (var entry in group)
         {
             var title = Ui.Text(entry.Title);
             title.TextWrapping = TextWrapping.Wrap;
@@ -218,16 +296,33 @@ internal sealed class TextWorkspace : Grid
             var labels = new StackPanel();
             labels.Children.Add(title);
             labels.Children.Add(date);
-            var row = new ListBoxItem { Content = labels, Tag = entry };
+            var row = new ListBoxItem
+            {
+                Content = sort.Row(entry.Id, labels), Tag = entry,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(fileId.HasValue ? 18 : 0, 0, 0, 0)
+            };
             AutomationProperties.SetName(row, entry.Title);
             AutomationProperties.SetHelpText(row, date.Text);
             _list.Items.Add(row);
-            if (entry.Id == preferred) _list.SelectedItem = row;
         }
-        if (_list.SelectedIndex < 0 && _list.Items.Count > 0) _list.SelectedIndex = 0;
-        _updating = false;
-        ShowSelection();
-        if (_list.SelectedItem is { } selected) _list.ScrollIntoView(selected);
+    }
+
+    private void RestoreSelection(WritingEntry? preferred)
+    {
+        var rows = _list.Items.Cast<ListBoxItem>().Where(row => row.Tag is WritingEntry);
+        if (preferred is not null)
+        {
+            // Keep the article readable even when its file is collapsed.
+            Selected = preferred;
+            _list.SelectedItem = rows.FirstOrDefault(row => ((WritingEntry)row.Tag).Id == preferred.Id);
+            return;
+        }
+        var first = rows.FirstOrDefault(row => ((WritingEntry)row.Tag).FileId == _activeFile)
+            ?? (_activeFile is null ? rows.FirstOrDefault() : null);
+        _list.SelectedItem = first;
+        Selected = first?.Tag as WritingEntry;
+        _activeFile ??= Selected?.FileId;
     }
 
     private void ShowSelection()
@@ -237,7 +332,8 @@ internal sealed class TextWorkspace : Grid
         _filters.Header = filtered ? "검색 및 필터 · 적용 중" : "검색 및 필터";
         _listEmpty.Text = filtered ? "검색 결과가 없습니다." : _journal ? "표시할 일지가 없습니다." : "등록된 아이디어가 없습니다.";
         _detailEmpty.Text = filtered ? "검색어나 필터를 변경하세요." : _journal ? "새 일지를 눌러 첫 일지를 작성하세요." : "새 아이디어를 눌러 첫 아이디어를 작성하세요.";
-        _listEmpty.Visibility = _detailEmpty.Visibility = entry is null ? Visibility.Visible : Visibility.Collapsed;
+        _detailEmpty.Visibility = entry is null ? Visibility.Visible : Visibility.Collapsed;
+        _listEmpty.Visibility = _list.Items.Count==0 ? Visibility.Visible : Visibility.Collapsed;
         _article.Visibility = entry is null ? Visibility.Collapsed : Visibility.Visible;
         SetStatus("");
         if (entry is null) return;
@@ -263,12 +359,14 @@ internal sealed class TextWorkspace : Grid
     private void OpenEditor(WritingEntry? entry)
     {
         var editor = new WritingEditor(_main, _journal, entry, _main.Save);
+        editor.SetFiles(WorkspaceFiles, entry is null ? _activeFile : entry.FileId);
         _editor = editor;
         try
         {
             if (editor.ShowDialog() != true) return;
         }
         finally { _editor = null; }
+        _activeFile = editor.SelectedFile;
         RefreshFilters();
         RefreshList(editor.EntryId);
         SetStatus(Selected?.Id == editor.EntryId ? "저장했습니다." : "저장했습니다. 현재 검색 및 필터 조건에서는 보이지 않습니다.");
@@ -284,5 +382,66 @@ internal sealed class TextWorkspace : Grid
         }
         if (_main.Save(data => data.Put(new Wish(Guid.NewGuid(), idea.Title, idea.Body, false, idea.Id)), _main))
             SetStatus("하고 싶은 일에 추가했습니다.");
+    }
+
+    private void DeleteSelection()
+    {
+        if (Selected is not { } entry) return;
+        var dialog = new DeleteWritingDialog(_main, _journal, entry.Title);
+        if (dialog.ShowDialog() != true) return;
+        var siblings = _list.Items.Cast<ListBoxItem>().Select(row => row.Tag).OfType<WritingEntry>()
+            .Where(record => record.FileId == entry.FileId).ToArray();
+        var index = Array.FindIndex(siblings, record => record.Id == entry.Id);
+        Guid? adjacent = null;
+        if (index >= 0 && siblings.Length > 1)
+            adjacent = siblings[index + 1 < siblings.Length ? index + 1 : index - 1].Id;
+        if (!_main.Save(data => _journal
+            ? data with { Journal = data.Journal.Where(item => item.Id != entry.Id).ToArray() }
+            : data with { Ideas = data.Ideas.Where(item => item.Id != entry.Id).ToArray() }, _main)) return;
+        RefreshFilters();
+        RefreshList(adjacent);
+        SetStatus("삭제했습니다.");
+    }
+}
+
+internal sealed class CreateFileDialog : PlannerDialog
+{
+    public string FileName { get; private set; }="";
+    public CreateFileDialog(Window owner,IEnumerable<string> names) : base(owner,"새 파일",360,220,false)
+    {
+        var panel=new StackPanel();
+        var input=Ui.Input("파일 이름");
+        input.MaxLength=60;
+        var error=Ui.Text("","MutedText",12);
+        var submit=Ui.Button("만들기",()=>
+        {
+            var name=input.Text.Trim();
+            if(name.Length==0 || name=="미분류" || names.Contains(name,StringComparer.CurrentCultureIgnoreCase))
+            { error.Text="다른 파일 이름을 입력하세요.";input.Focus();return; }
+            FileName=name;DialogResult=true;
+        },"AccentButton");
+        submit.IsDefault=true;
+        panel.Children.Add(Ui.Field("파일 이름",input));panel.Children.Add(error);
+        panel.Children.Add(Ui.Actions(Ui.Button("취소",Close),submit));
+        SetContent(panel);Loaded+=(_,_)=>input.Focus();
+    }
+}
+
+internal sealed class DeleteWritingDialog : PlannerDialog
+{
+    public DeleteWritingDialog(Window owner, bool journal, string title)
+        : base(owner, journal ? "일지 삭제" : "아이디어 삭제", 400, 210, resizable: false)
+    {
+        MinHeight = Height;
+        var prompt = Ui.Text($"「{title}」 항목을 삭제할까요?");
+        prompt.TextWrapping = TextWrapping.Wrap;
+        var cancel = Ui.Button("취소", Close, "QuietButton");
+        var actions = Ui.Actions(cancel, Ui.Button("삭제", () => DialogResult = true, "AccentButton"));
+        var panel = new DockPanel();
+        DockPanel.SetDock(actions, Dock.Bottom);
+        panel.Children.Add(actions);
+        panel.Children.Add(Ui.Scroll(prompt));
+        SetContent(panel);
+        Loaded += (_, _) => cancel.Focus();
     }
 }

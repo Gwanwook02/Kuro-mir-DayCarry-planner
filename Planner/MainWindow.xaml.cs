@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private readonly TextWorkspace _journal;
     private readonly TextWorkspace _ideas;
     private readonly DispatcherTimer _clock;
+    private readonly DispatcherTimer _priorityExpiry = new();
     private readonly Grid[] _panes;
     private readonly Border[] _layoutOverlays;
     private SavedLayout _layout;
@@ -36,6 +37,8 @@ public partial class MainWindow : Window
         _month = new(_today.Year, _today.Month, 1);
         _layout = SavedLayout.ForDisplay(store.Data.Layout);
         InitializeComponent();
+        RequireDoubleClick(PriorityOpen);
+        RequireDoubleClick(WishesOpen);
         _panes = [CalendarPane, PriorityPane, WishesPane];
         _layoutOverlays = [AddLayoutOverlay(0, "일정 기록"), AddLayoutOverlay(1, "우선 할 일"), AddLayoutOverlay(2, "하고 싶은 일")];
         PriorityPane.PreviewMouseLeftButtonDown += (_, args) => OpenOnDoubleClick(args, OpenPriorityList);
@@ -59,13 +62,14 @@ public partial class MainWindow : Window
             Weekdays.Children.Add(label);
         }
         SetTab(ScheduleTab, null);
+        _priorityExpiry.Tick += (_, _) => RenderSidebars();
         RefreshAgenda();
         _clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _clock.Tick += (_, _) => UpdateToday();
         _clock.Start();
-        Activated += (_, _) => UpdateToday();
+        Activated += (_, _) => { UpdateToday(); RenderSidebars(); };
         Deactivated += (_, _) => CloseOptions();
-        Closed += (_, _) => _clock.Stop();
+        Closed += (_, _) => { _clock.Stop(); _priorityExpiry.Stop(); };
     }
 
     internal bool Save(Func<PlannerData, PlannerData> change, Window owner)
@@ -141,6 +145,20 @@ public partial class MainWindow : Window
         if (EditingLayout || e.ClickCount != 2 || Ui.StartedOnButton(e.OriginalSource)) return;
         e.Handled = true;
         open();
+    }
+
+    // Mouse input opens agenda buttons on the second press. Keyboard and automation
+    // still use the normal Button.Click path.
+    private void RequireDoubleClick(Button button)
+    {
+        button.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (EditingLayout) return;
+            e.Handled = true;
+            button.Focus();
+            if (e.ClickCount == 2)
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+        };
     }
 
     private void RestoreWindow(Pane bounds)

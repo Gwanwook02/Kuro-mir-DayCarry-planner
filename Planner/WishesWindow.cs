@@ -45,7 +45,11 @@ internal sealed class WishesWindow : PlannerDialog
     private void Render()
     {
         _items.Children.Clear();
-        foreach (var item in _store.Data.Wishes.Where(item => item.IsDone == _done).Reverse())
+        var key = PlannerData.WishKey(_done);
+        var wishes = _store.Data.Wishes.Where(item => item.IsDone == _done).Reverse();
+        var items = _store.Data.Ordered(key, wishes).ToArray();
+        var sort = SortableRows.For(key, items, _main, this, Render);
+        foreach (var item in items)
         {
             var title = Ui.Text(item.Title, "PaneTitle");
             title.TextWrapping = TextWrapping.Wrap;
@@ -57,10 +61,24 @@ internal sealed class WishesWindow : PlannerDialog
                 if (_main.Save(data => data.Put(item with { IsDone = !_done }), this)) Render();
             });
             var block = new StackPanel { Margin = new Thickness(0, 2, 0, 3) };
-            block.Children.Add(title);
+            var header = new DockPanel();
+            if (item.Subtasks.Length > 0)
+                SubtaskThread.AddToggle(header, item.Title, item.SubtasksExpanded, () =>
+                {
+                    if (_main.Save(data => data.Put(item with { SubtasksExpanded = !item.SubtasksExpanded }), this)) Render();
+                });
+            header.Children.Add(title);
+            block.Children.Add(header);
             if (item.Body.Length > 0) block.Children.Add(body);
+            if (item.SubtasksExpanded)
+                SubtaskThread.AddSteps(block, item.Subtasks, (id, done) =>
+                {
+                    var steps = item.Subtasks.Select(s => s.Id == id ? s with { IsDone = done } : s).ToArray();
+                    _main.Save(data => data.Put(item with { Subtasks = steps }), this);
+                    Render();
+                });
             block.Children.Add(Ui.Actions(Ui.Button("수정", () => Edit(item), "QuietButton"), state));
-            _items.Children.Add(Ui.Row(block));
+            _items.Children.Add(Ui.Row(sort.Row(item.Id,block)));
         }
         if (_items.Children.Count == 0)
             _items.Children.Add(Ui.Text(_done ? "완료된 항목이 없습니다." : "진행 중인 항목이 없습니다.", "MutedText"));
@@ -79,9 +97,12 @@ internal sealed class WishEditor : PlannerDialog
     {
         var title = Ui.Input("제목", item?.Title ?? "");
         var body = Ui.Input("내용", item?.Body ?? "", multiline: true);
-        var titleField = Ui.Field("제목", title);
-        var bodyLabel = Ui.Text("내용", "MutedText", 12);
-        bodyLabel.Margin = new Thickness(0, 0, 0, 4);
+        body.Height = 90;
+        var subtasks = new SubtaskEditor(item?.Subtasks ?? []);
+        var fields = new StackPanel();
+        fields.Children.Add(Ui.Field("제목", title));
+        fields.Children.Add(Ui.Field("내용", body));
+        fields.Children.Add(subtasks);
         var error = Ui.Text("", "MutedText");
         error.Foreground = Ui.Brush("Accent");
         var save = Ui.Button("저장", () =>
@@ -92,7 +113,8 @@ internal sealed class WishEditor : PlannerDialog
                 title.Focus();
                 return;
             }
-            var saved = (item ?? new Wish(Guid.NewGuid(), "", "", false)) with { Title = title.Text.Trim(), Body = body.Text.Trim() };
+            var saved = (item ?? new Wish(Guid.NewGuid(), "", "", false)) with
+            { Title = title.Text.Trim(), Body = body.Text.Trim(), Subtasks = subtasks.Read() };
             if (main.Save(data => data.Put(saved), this)) DialogResult = true;
         }, "AccentButton");
         save.IsDefault = true;
@@ -100,13 +122,9 @@ internal sealed class WishEditor : PlannerDialog
         footer.Children.Add(error);
         footer.Children.Add(Ui.Actions(Ui.Button("취소", Close), save));
         var root = new DockPanel();
-        DockPanel.SetDock(titleField, Dock.Top);
-        DockPanel.SetDock(bodyLabel, Dock.Top);
         DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(titleField);
-        root.Children.Add(bodyLabel);
         root.Children.Add(footer);
-        root.Children.Add(body);
+        root.Children.Add(Ui.Scroll(fields));
         SetContent(root);
         Loaded += (_, _) => title.Focus();
     }

@@ -71,8 +71,10 @@ public partial class MainWindow
             var day = number >= 0 && number <= DateOnly.MaxValue.DayNumber ? DateOnly.FromDayNumber(number) : (DateOnly?)null;
             var column = i % 7;
             var row = i / 7;
-            var cell = day is { } date ? BuildDay(date, schedules[date].ToArray()) : new Border();
+            var cell = day is { } date ? BuildDay(date, _store.Data.Ordered(PlannerData.DayKey(date), schedules[date]).ToArray()) : new Border();
             cell.Background = Ui.Brush(day == _today ? "AgendaCurrent" : column is 0 or 6 ? "AgendaWeekend" : "AgendaSurface");
+            if (day is { } key && ColorPalette.Ink(_store.Data.DayColors.GetValueOrDefault(key)) is { } color)
+                cell.Background = color;
             cell.Margin = new Thickness(column == 0 ? 0 : 1, 0, 0, 0);
             cell.BorderThickness = new Thickness(0, 1, 0, 0);
             cell.BorderBrush = Ui.Brush(row == 0 ? "AgendaRule" : "AgendaRail");
@@ -116,6 +118,7 @@ public partial class MainWindow
         var countLabel = Ui.Text("");
         var more = Ui.Button(new Viewbox { Child = countLabel, StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = HorizontalAlignment.Left }, () => ShowDay(date), "CellButton");
+        RequireDoubleClick(more);
         more.Foreground = Ui.Brush("Accent");
         more.FontWeight = FontWeights.SemiBold;
         more.Padding = new Thickness(0);
@@ -211,9 +214,11 @@ public partial class MainWindow
             title.Foreground = Ui.Brush("AgendaQuiet");
             title.TextDecorations = TextDecorations.Strikethrough;
         }
+        if (ColorPalette.Ink(item.TitleColor) is { } ink) title.Foreground = ink;
         var button = Ui.Button(new Border { Child = title, BorderThickness = new Thickness(2, 0, 0, 0),
             BorderBrush = Ui.Brush(done ? "AgendaQuiet" : item.IsPriority ? "Accent" : "AgendaEvent"), Padding = new Thickness(5, 0, 0, 0) },
-            () => new ScheduleEditor(this, _store, item, item.ScheduledOn, item.IsPriority, fromCalendar: true, Save).ShowDialog(), "CellButton");
+            () => ShowDay(item.ScheduledOn!.Value), "CellButton");
+        RequireDoubleClick(button);
         button.Padding = new Thickness(0);
         AutomationProperties.SetName(button, done ? $"{item.Title}, 완료" : item.Title);
         button.ToolTip = done ? $"{item.Title} · {Ui.DateLabel(item.CompletedOn!.Value)} 완료" : item.Title;
@@ -248,32 +253,39 @@ public partial class MainWindow
         UpdatePriorityDateLabel();
         TodayButton.Visibility = ShowingCurrentMonth && _priorityDay == _today ? Visibility.Collapsed : Visibility.Visible;
         PriorityPreview.Children.Clear();
-        foreach (var item in _store.Data.Priority(_priorityDay))
+        _priorityExpiry.Stop();
+        var now = DateTimeOffset.Now;
+        DateTimeOffset? firstCompletion = null;
+        foreach (var item in _store.Data.Ordered(PlannerData.PriorityKey(false), _store.Data.AgendaPriority(_priorityDay, now)))
         {
-            var check = new CheckBox { IsChecked = false, Margin = new Thickness(0, 3, 2, 0), VerticalAlignment = VerticalAlignment.Top };
-            AutomationProperties.SetName(check, $"{item.Title} 완료");
-            check.Click += (_, _) =>
-            {
-                if (!Save(data => data.Put(item with { CompletedOn = Ui.Today }), this)) check.IsChecked = false;
-            };
             var labels = new StackPanel();
-            labels.Children.Add(SideLabel(item.Title));
+            var title = SideLabel(item.Title, item.CompletedOn.HasValue ? "AgendaQuiet" : "Ink");
+            if (item.CompletedAt is { } stamp && item.CompletedOn.HasValue)
+            {
+                title.TextDecorations = TextDecorations.Strikethrough;
+                if (firstCompletion is null || stamp < firstCompletion) firstCompletion = stamp;
+            }
+            labels.Children.Add(title);
             if (item.DueOn is { } due)
             {
                 var detail = SideLabel($"마감 {Ui.ShortDate(due)}", "AgendaQuiet", 11);
                 detail.Margin = new Thickness(0, 2, 0, 0);
                 labels.Children.Add(detail);
             }
-            var row = new DockPanel();
-            row.Children.Add(check);
-            row.Children.Add(labels);
-            AddSideRow(PriorityPreview, row);
+            if (item.SubtasksExpanded) SubtaskThread.AddSteps(labels, item.Subtasks);
+            AddSideRow(PriorityPreview, labels);
+        }
+        if (firstCompletion is { } earliest)
+        {
+            var remaining = PlannerData.CompletionDisplayTime - (DateTimeOffset.Now - earliest);
+            _priorityExpiry.Interval = TimeSpan.FromMilliseconds(Math.Clamp(remaining.TotalMilliseconds, 1, int.MaxValue));
+            _priorityExpiry.Start();
         }
         if (PriorityPreview.Children.Count == 0)
             AddSideRow(PriorityPreview, SideLabel("미완료 할 일이 없습니다.", "Muted", 13));
 
         WishesPreview.Children.Clear();
-        foreach (var item in _store.Data.Wishes.Where(item => !item.IsDone))
+        foreach (var item in _store.Data.Ordered(PlannerData.WishKey(false), _store.Data.Wishes.Where(item => !item.IsDone).Reverse()))
         {
             var bullet = new Border { Width = 2, Height = 2, CornerRadius = new CornerRadius(1),
                 Background = Ui.Brush("AgendaQuiet"), Margin = new Thickness(0, 0, 8, 0),
@@ -281,7 +293,10 @@ public partial class MainWindow
             var row = new DockPanel();
             row.Children.Add(bullet);
             row.Children.Add(SideLabel(item.Title));
-            AddSideRow(WishesPreview, row);
+            var block = new StackPanel();
+            block.Children.Add(row);
+            if (item.SubtasksExpanded) SubtaskThread.AddSteps(block, item.Subtasks);
+            AddSideRow(WishesPreview, block);
         }
         if (WishesPreview.Children.Count == 0)
             AddSideRow(WishesPreview, SideLabel("등록된 항목이 없습니다.", "Muted", 13));
