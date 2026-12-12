@@ -30,40 +30,62 @@ internal static class SubtaskThread
         header.Children.Add(button);
     }
 
-    public static void AddSteps(StackPanel panel, Subtask[] steps, Action<Guid, bool>? toggle = null)
+    public static void AddSteps(StackPanel panel, Subtask[] steps, Func<Subtask[], bool> save)
     {
         for (int i = 0; i < steps.Length; i++)
         {
             var step = steps[i];
             var row = new DockPanel { Margin = new Thickness(9, 0, 0, 0) };
-            var branch = new Grid { Width = 14, Margin = new Thickness(0, 0, 5, 0) };
-            branch.RowDefinitions.Add(new RowDefinition());
-            branch.RowDefinitions.Add(new RowDefinition());
-            var line = Ui.Brush("AgendaQuiet");
-            var elbow = new Border { BorderBrush = line, BorderThickness = new Thickness(1, 0, 0, 1) };
-            branch.Children.Add(elbow);
-            if (i + 1 < steps.Length)
-            {
-                var stem = new Border { BorderBrush = line, BorderThickness = new Thickness(1, 0, 0, 0) };
-                Grid.SetRow(stem, 1);
-                branch.Children.Add(stem);
-            }
-            row.Children.Add(branch);
+            row.Children.Add(BuildConnector(hasNext: i + 1 < steps.Length));
             var text = Ui.Text(step.Title, step.IsDone ? "MutedText" : null, 13);
             text.TextWrapping = TextWrapping.Wrap;
             if (step.IsDone) text.TextDecorations = TextDecorations.Strikethrough;
-            FrameworkElement content = text;
-            if (toggle is not null)
-            {
-                var check = new CheckBox { Content = text, IsChecked = step.IsDone };
-                AutomationProperties.SetName(check, step.Title);
-                check.Checked += (_, _) => toggle(step.Id, true);
-                check.Unchecked += (_, _) => toggle(step.Id, false);
-                content = check;
-            }
-            content.Margin = new Thickness(0, 3, 0, 3);
-            row.Children.Add(content);
+            var check = Ui.CompletionCheck(step.Title, step.IsDone, done =>
+                save(steps.Select(s => s.Id == step.Id ? s with { IsDone = done } : s).ToArray()));
+            check.Content = text;
+            check.Margin = new Thickness(0, 3, 0, 3);
+            row.Children.Add(check);
             panel.Children.Add(row);
         }
+    }
+
+    private static Grid BuildConnector(bool hasNext)
+    {
+        var connector = ThemeManager.Ui.SubtaskConnector;
+        var branch = new Grid
+        {
+            Width = connector == "tight-solid-elbow" ? 10 : 14,
+            Margin = new Thickness(0, 0, 5, 0)
+        };
+        branch.RowDefinitions.Add(new RowDefinition());
+        branch.RowDefinitions.Add(new RowDefinition());
+        var line = Ui.Brush("AgendaQuiet");
+        if (connector == "dotted-elbow")
+        {
+            branch.Children.Add(new Path
+            {
+                Data = Geometry.Parse("M0,0 V8 H14"), Stretch = Stretch.Fill,
+                Stroke = line, StrokeDashArray = [2, 2]
+            });
+        }
+        else
+        {
+            var elbow = new Border { BorderBrush = line };
+            elbow.BorderThickness = connector switch
+            {
+                "bold-1.5px-orthogonal" => new Thickness(1.5, 0, 0, 1.5),
+                "vertical-guide-only" => new Thickness(1, 0, 0, 0),
+                _ => new Thickness(1, 0, 0, 1)
+            };
+            if (connector == "curved-elbow") elbow.CornerRadius = new CornerRadius(0, 0, 0, 5);
+            branch.Children.Add(elbow);
+        }
+        if (hasNext)
+        {
+            var stem = new Border { BorderBrush = line, BorderThickness = new Thickness(1, 0, 0, 0) };
+            Grid.SetRow(stem, 1);
+            branch.Children.Add(stem);
+        }
+        return branch;
     }
 }

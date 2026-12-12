@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -118,7 +117,7 @@ internal sealed class ScheduleEditor : PlannerDialog
         _subtasks = new SubtaskEditor(_item?.Subtasks ?? []);
         fields.Children.Add(_subtasks);
 
-        _error.Foreground = Ui.Brush("Accent");
+        _error.Foreground = Ui.Brush("ActionInk");
         _error.TextWrapping = TextWrapping.Wrap;
         _error.Margin = new Thickness(0, 8, 0, 0);
         var saveButton = Ui.Button("저장", Save, "AccentButton");
@@ -264,12 +263,9 @@ internal sealed class PriorityWindow : PlannerDialog
             var edit = Ui.Button(title, () => Edit(item), "QuietButton");
             edit.HorizontalContentAlignment = HorizontalAlignment.Left;
             edit.Padding = new Thickness(3, 3, 0, 3);
-            var check = new CheckBox { IsChecked = item.CompletedOn is not null, VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(check, $"{item.Title} 완료");
-            void ToggleDone(object sender, RoutedEventArgs e) =>
-                Update(item with { CompletedOn = check.IsChecked == true ? Ui.Today : null });
-            check.Checked += ToggleDone;
-            check.Unchecked += ToggleDone;
+            var check = Ui.CompletionCheck(item.Title + " 완료", item.CompletedOn.HasValue,
+                done => Update(item with { CompletedOn = done ? Ui.Today : null }));
+            check.VerticalAlignment = VerticalAlignment.Center;
             var row = new DockPanel();
             if (item.Subtasks.Length > 0)
                 SubtaskThread.AddToggle(row, item.Title, item.SubtasksExpanded,
@@ -287,20 +283,17 @@ internal sealed class PriorityWindow : PlannerDialog
                 block.Children.Add(note);
             }
             if (item.SubtasksExpanded)
-                SubtaskThread.AddSteps(block, item.Subtasks, (id, done) =>
-                {
-                    var tasks = item.Subtasks.Select(s => s.Id == id ? s with { IsDone = done } : s).ToArray();
-                    Update(item with { Subtasks = tasks });
-                });
+                SubtaskThread.AddSteps(block, item.Subtasks, steps => Update(item with { Subtasks = steps }));
             _items.Children.Add(Ui.Row(sort.Row(item.Id,block)));
         }
         if (_items.Children.Count == 0)
             _items.Children.Add(Ui.Text(_done ? "완료된 할 일이 없습니다." : "미완료 할 일이 없습니다.", "MutedText"));
     }
 
-    private void Update(ScheduleItem item)
+    private bool Update(ScheduleItem item)
     {
-        _main.Save(data => data.Put(item), this);
+        if (!_main.Save(data => data.Put(item), this)) return false;
         Render();
+        return true;
     }
 }

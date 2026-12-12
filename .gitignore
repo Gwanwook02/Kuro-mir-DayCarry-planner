@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+tests/artifacts/
+.vs/
+*.user
+*.suo
+*.zip
+planner.json*
+planner.lock
+planner.tmp

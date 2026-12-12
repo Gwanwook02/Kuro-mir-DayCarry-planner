@@ -36,6 +36,7 @@ public partial class MainWindow : Window
         _priorityDay = _today;
         _month = new(_today.Year, _today.Month, 1);
         _layout = SavedLayout.ForDisplay(store.Data.Layout);
+        ThemeManager.Apply(store.Data.Theme);
         InitializeComponent();
         RequireDoubleClick(PriorityOpen);
         RequireDoubleClick(WishesOpen);
@@ -47,7 +48,7 @@ public partial class MainWindow : Window
         SizeChanged += (_, e) =>
         {
             if (!e.WidthChanged) return;
-            Tabs.Margin = new Thickness(e.NewSize.Width > 600 ? 11 : 0, 0, 0, 0);
+            SizeThemeTabs(e.NewSize.Width);
             BarActions.Margin = new Thickness(0, 0, e.NewSize.Width > 600 ? 7 : 0, 0);
         };
         SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(WindowMessage);
@@ -62,6 +63,7 @@ public partial class MainWindow : Window
             Weekdays.Children.Add(label);
         }
         SetTab(ScheduleTab, null);
+        InitializeThemes();
         _priorityExpiry.Tick += (_, _) => RenderSidebars();
         RefreshAgenda();
         _clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
@@ -186,7 +188,7 @@ public partial class MainWindow : Window
     private void ShowOptionsPage(StackPanel page, Button focus)
     {
         MenuSurface.Visibility = Visibility.Visible;
-        foreach (var section in new[] { OptionsPage, SettingsPage, LayoutPage })
+        foreach (var section in new[] { OptionsPage, SettingsPage, LayoutPage, ThemePage })
             section.Visibility = section == page ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetItemStatus(OptionsButton, "열림");
         focus.Focus();
@@ -200,11 +202,13 @@ public partial class MainWindow : Window
     }
 
     private void OpenSettings(object sender, RoutedEventArgs e) => ShowOptionsPage(SettingsPage, LayoutButton);
+    private void ExitProgram(object sender, RoutedEventArgs e) => Close();
     private void CloseSettings(object sender, RoutedEventArgs e) => CloseOptions(restoreFocus: true);
 
     private void CloseOptions(bool restoreFocus = false)
     {
         if (MenuSurface.Visibility != Visibility.Visible) return;
+        RollbackTheme();
         MenuSurface.Visibility = Visibility.Collapsed;
         AutomationProperties.SetItemStatus(OptionsButton, string.Empty);
         if (restoreFocus) OptionsButton.Focus();
@@ -212,6 +216,7 @@ public partial class MainWindow : Window
 
     private void DismissMenuOutside(object sender, MouseButtonEventArgs e)
     {
+        if (_beforeThemeEdit != null && (FontChoice.IsDropDownOpen || UiChoice.IsDropDownOpen)) return;
         if (MenuSurface.IsVisible && !Ui.IsWithin(e.OriginalSource, MenuSurface) && !Ui.IsWithin(e.OriginalSource, OptionsButton))
             CloseOptions();
     }
@@ -259,7 +264,7 @@ public partial class MainWindow : Window
         Tabs.IsEnabled = MonthNavigation.IsEnabled = !editing;
         WindowMoveArea.Cursor = editing ? Cursors.SizeAll : null;
         WindowMoveArea.ToolTip = editing ? "상단 여백을 끌어 창 이동" : null;
-        OptionsButton.ToolTip = editing ? "배치 편집 · 저장 또는 취소" : "추가 옵션";
+        OptionsButton.ToolTip = editing ? "배치 편집 · 저장 또는 취소" : "옵션";
         if (!editing) CloseOptions(restoreFocus: true);
         ArrangePanes();
     }
@@ -340,10 +345,11 @@ public partial class MainWindow : Window
         {
             var pane = regions[index].Scale(agendaWidth, agendaHeight);
             _layoutOverlays[index].Visibility = EditingLayout && !compact ? Visibility.Visible : Visibility.Collapsed;
-            Canvas.SetLeft(_panes[index], pane.X);
-            Canvas.SetTop(_panes[index], pane.Y);
-            _panes[index].Width = pane.Width;
-            _panes[index].Height = pane.Height;
+            var gap = ThemeManager.Ui.PaneGap / 2;
+            Canvas.SetLeft(_panes[index], pane.X + gap);
+            Canvas.SetTop(_panes[index], pane.Y + gap);
+            _panes[index].Width = Math.Max(0, pane.Width - 2 * gap);
+            _panes[index].Height = Math.Max(0, pane.Height - 2 * gap);
         }
     }
 

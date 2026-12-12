@@ -46,6 +46,22 @@ internal static class Ui
         return button;
     }
 
+    public static CheckBox CompletionCheck(string name, bool completed, Func<bool, bool> save)
+    {
+        var check = new CheckBox { IsChecked = completed };
+        AutomationProperties.SetName(check, name);
+        void Change(object sender, RoutedEventArgs e)
+        {
+            var requested = check.IsChecked == true;
+            if (requested == completed) return;
+            if (save(requested)) completed = requested;
+            else check.IsChecked = completed;
+        }
+        check.Checked += Change;
+        check.Unchecked += Change;
+        return check;
+    }
+
     public static TextBox Input(string name, string text = "", bool multiline = false)
     {
         var input = new TextBox { Text = text };
@@ -154,7 +170,7 @@ internal class PlannerDialog : Window
         UseLayoutRounding = true;
         SourceInitialized += (_, _) =>
         {
-            var dark = 1;
+            var dark = ThemeManager.Dark ? 1 : 0;
             DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
         };
         PreviewKeyDown += (_, e) =>

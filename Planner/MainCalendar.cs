@@ -28,6 +28,13 @@ public partial class MainWindow
             Child = layers;
         }
 
+        public void AddGuide()
+        {
+            var line = new System.Windows.Shapes.Line { X1 = 0, X2 = 0, Y1 = 0, Y2 = 1000,
+                Stroke = Ui.Brush("RuleStrong"), StrokeDashArray = [2, 2], IsHitTestVisible = false };
+            ((Grid)Child).Children.Add(line);
+        }
+
         // Each week and column gets an equal share, even when the previous size showed more titles.
         protected override Size MeasureOverride(Size constraint)
         {
@@ -75,8 +82,13 @@ public partial class MainWindow
             cell.Background = Ui.Brush(day == _today ? "AgendaCurrent" : column is 0 or 6 ? "AgendaWeekend" : "AgendaSurface");
             if (day is { } key && ColorPalette.Ink(_store.Data.DayColors.GetValueOrDefault(key)) is { } color)
                 cell.Background = color;
-            cell.Margin = new Thickness(column == 0 ? 0 : 1, 0, 0, 0);
-            cell.BorderThickness = new Thickness(0, 1, 0, 0);
+            var theme = ThemeManager.Ui;
+            cell.CornerRadius = new CornerRadius(theme.CellCornerRadius);
+            cell.Margin = theme.CellGap > 0 ? new Thickness(theme.CellGap / 2) :
+                new Thickness(column == 0 ? 0 : theme.BorderThickness, 0, 0, 0);
+            cell.BorderThickness = theme.CellGap > 0 ? new Thickness(theme.BorderThickness) : new Thickness(0, theme.BorderThickness, 0, 0);
+            if (theme.Id == "editorial" && cell is DayCell ledger && column > 0)
+                ledger.AddGuide();
             cell.BorderBrush = Ui.Brush(row == 0 ? "AgendaRule" : "AgendaRail");
             Grid.SetColumn(cell, column);
             Grid.SetRow(cell, row);
@@ -97,8 +109,10 @@ public partial class MainWindow
             dateLabel.Foreground = Ui.Brush("AccentInk");
         }
         else if (date.Month != _month.Month) dateLabel.Foreground = Ui.Brush("AgendaQuiet");
+        else if (date.DayOfWeek == DayOfWeek.Saturday) dateLabel.Foreground = Ui.Brush("AgendaSaturday");
         else if (date.DayOfWeek == DayOfWeek.Sunday) dateLabel.Foreground = Ui.Brush("AgendaSunday");
 
+        if (date == _today) DecorateToday(chip, dateLabel);
         var content = new Grid { VerticalAlignment = VerticalAlignment.Top };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new ColumnDefinition());
@@ -119,7 +133,7 @@ public partial class MainWindow
         var more = Ui.Button(new Viewbox { Child = countLabel, StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = HorizontalAlignment.Left }, () => ShowDay(date), "CellButton");
         RequireDoubleClick(more);
-        more.Foreground = Ui.Brush("Accent");
+        more.Foreground = Ui.Brush("ActionInk");
         more.FontWeight = FontWeights.SemiBold;
         more.Padding = new Thickness(0);
         more.Visibility = Visibility.Collapsed;
@@ -137,10 +151,10 @@ public partial class MainWindow
             chip.Height = Math.Min(height, shortCell ? 16 : 22);
             dateLabel.FontSize = shortCell ? 11 : 13;
 
-            var rowHeight = shortCell ? 16 : 20;
+            var rowHeight = shortCell || ThemeManager.Ui.Id == "compact" ? 16 : 20;
             var slots = Math.Max(0, (int)((height - top - chip.Height - bottom) / rowHeight));
-            var besideDate = slots <= 1 && items.Length > slots;
-            var visible = items.Length <= slots || besideDate ? Math.Min(items.Length, slots) : slots - 1;
+            var visible = Math.Min(items.Length, Math.Min(3, slots));
+            var besideDate = visible == slots;
             while (events.Children.Count > visible) events.Children.RemoveAt(events.Children.Count - 1);
             while (events.Children.Count < visible) events.Children.Add(CalendarEvent(items[events.Children.Count]));
             foreach (Button button in events.Children) button.Height = rowHeight;
@@ -215,8 +229,7 @@ public partial class MainWindow
             title.TextDecorations = TextDecorations.Strikethrough;
         }
         if (ColorPalette.Ink(item.TitleColor) is { } ink) title.Foreground = ink;
-        var button = Ui.Button(new Border { Child = title, BorderThickness = new Thickness(2, 0, 0, 0),
-            BorderBrush = Ui.Brush(done ? "AgendaQuiet" : item.IsPriority ? "Accent" : "AgendaEvent"), Padding = new Thickness(5, 0, 0, 0) },
+        var button = Ui.Button(EventSurface(title, Ui.Brush(done ? "AgendaQuiet" : item.IsPriority ? "Accent" : "AgendaEvent")),
             () => ShowDay(item.ScheduledOn!.Value), "CellButton");
         RequireDoubleClick(button);
         button.Padding = new Thickness(0);
@@ -252,6 +265,12 @@ public partial class MainWindow
     {
         UpdatePriorityDateLabel();
         TodayButton.Visibility = ShowingCurrentMonth && _priorityDay == _today ? Visibility.Collapsed : Visibility.Visible;
+        RenderPriorities();
+        RenderWishes();
+    }
+
+    private void RenderPriorities()
+    {
         PriorityPreview.Children.Clear();
         _priorityExpiry.Stop();
         var now = DateTimeOffset.Now;
@@ -265,41 +284,60 @@ public partial class MainWindow
                 title.TextDecorations = TextDecorations.Strikethrough;
                 if (firstCompletion is null || stamp < firstCompletion) firstCompletion = stamp;
             }
-            labels.Children.Add(title);
+            labels.Children.Add(SideHeader(title, item.CompletedOn.HasValue,
+                done => Save(data => data.Put(item with { CompletedOn = done ? Ui.Today : null }), this),
+                item.Subtasks.Length > 0, item.SubtasksExpanded,
+                () => Save(data => data.Put(item with { SubtasksExpanded = !item.SubtasksExpanded }), this)));
             if (item.DueOn is { } due)
             {
                 var detail = SideLabel($"마감 {Ui.ShortDate(due)}", "AgendaQuiet", 11);
                 detail.Margin = new Thickness(0, 2, 0, 0);
                 labels.Children.Add(detail);
             }
-            if (item.SubtasksExpanded) SubtaskThread.AddSteps(labels, item.Subtasks);
+            if (item.SubtasksExpanded)
+                SubtaskThread.AddSteps(labels, item.Subtasks,
+                    steps => Save(data => data.Put(item with { Subtasks = steps }), this));
             AddSideRow(PriorityPreview, labels);
-        }
-        if (firstCompletion is { } earliest)
-        {
-            var remaining = PlannerData.CompletionDisplayTime - (DateTimeOffset.Now - earliest);
-            _priorityExpiry.Interval = TimeSpan.FromMilliseconds(Math.Clamp(remaining.TotalMilliseconds, 1, int.MaxValue));
-            _priorityExpiry.Start();
         }
         if (PriorityPreview.Children.Count == 0)
             AddSideRow(PriorityPreview, SideLabel("미완료 할 일이 없습니다.", "Muted", 13));
 
+        if (firstCompletion is not { } earliest) return;
+        var remaining = PlannerData.CompletionDisplayTime - (DateTimeOffset.Now - earliest);
+        _priorityExpiry.Interval = TimeSpan.FromMilliseconds(Math.Clamp(remaining.TotalMilliseconds, 1, int.MaxValue));
+        _priorityExpiry.Start();
+    }
+
+    private void RenderWishes()
+    {
         WishesPreview.Children.Clear();
-        foreach (var item in _store.Data.Ordered(PlannerData.WishKey(false), _store.Data.Wishes.Where(item => !item.IsDone).Reverse()))
+        foreach (var item in _store.Data.OrderedWishes(done: false))
         {
-            var bullet = new Border { Width = 2, Height = 2, CornerRadius = new CornerRadius(1),
-                Background = Ui.Brush("AgendaQuiet"), Margin = new Thickness(0, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-            var row = new DockPanel();
-            row.Children.Add(bullet);
-            row.Children.Add(SideLabel(item.Title));
             var block = new StackPanel();
-            block.Children.Add(row);
-            if (item.SubtasksExpanded) SubtaskThread.AddSteps(block, item.Subtasks);
+            block.Children.Add(SideHeader(SideLabel(item.Title), item.IsDone,
+                done => Save(data => data.Put(item with { IsDone = done }), this),
+                item.Subtasks.Length > 0, item.SubtasksExpanded,
+                () => Save(data => data.Put(item with { SubtasksExpanded = !item.SubtasksExpanded }), this)));
+            if (item.SubtasksExpanded)
+                SubtaskThread.AddSteps(block, item.Subtasks,
+                    steps => Save(data => data.Put(item with { Subtasks = steps }), this));
             AddSideRow(WishesPreview, block);
         }
         if (WishesPreview.Children.Count == 0)
             AddSideRow(WishesPreview, SideLabel("등록된 항목이 없습니다.", "Muted", 13));
+    }
+
+    private static DockPanel SideHeader(TextBlock title, bool done, Func<bool, bool> save,
+        bool hasSteps, bool expanded, Action toggle)
+    {
+        var row = new DockPanel();
+        var check = Ui.CompletionCheck(title.Text + " 완료", done, save);
+        check.VerticalAlignment = VerticalAlignment.Center;
+        check.Margin = new Thickness(0, 0, 4, 0);
+        row.Children.Add(check);
+        if (hasSteps) SubtaskThread.AddToggle(row, title.Text, expanded, toggle);
+        row.Children.Add(title);
+        return row;
     }
 
     internal void UpdatePriorityDateLabel()

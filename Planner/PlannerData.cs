@@ -10,7 +10,17 @@ internal interface IEntry
 }
 
 internal sealed record Subtask(Guid Id, string Title, bool IsDone);
-internal sealed record WritingFile(Guid Id, string Name, bool Journal, bool Open);
+internal interface IWritingNode : IEntry
+{
+    Guid? ParentId { get; }
+    string Label { get; }
+}
+
+internal sealed record WritingFile(Guid Id, string Name, bool Journal, bool Open) : IWritingNode
+{
+    public Guid? ParentId { get; init; }
+    string IWritingNode.Label => Name;
+}
 
 internal sealed record ScheduleItem(Guid Id, string Title, DateOnly? ScheduledOn, DateOnly? DueOn,
     DateOnly CreatedOn, DateTimeOffset CreatedAt, bool IsPriority, DateOnly? CompletedOn, Subtask[] Subtasks) : IEntry
@@ -29,10 +39,12 @@ internal sealed record Wish(Guid Id, string Title, string Body, bool IsDone, Gui
 }
 
 internal abstract record WritingEntry(Guid Id, string Title, string Body,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt) : IEntry
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt) : IWritingNode
 {
     private readonly DateOnly? _storedDay;
     public Guid? FileId { get; init; }
+    Guid? IWritingNode.ParentId => FileId;
+    string IWritingNode.Label => Title;
 
     protected WritingEntry(Guid id, string title, string body, DateTimeOffset? createdAt, DateOnly recordDate)
         : this(id, title, body, createdAt) => _storedDay = recordDate == default ? null : recordDate;
@@ -53,6 +65,7 @@ internal sealed record JournalEntry(Guid Id, DateOnly Date, string Title, string
 
 internal sealed record PlannerData
 {
+    public ThemeSettings? Theme { get; init; }
     public int Version { get; init; } = 1;
     public ScheduleItem[] Schedule { get; init; } = [];
     public Wish[] Wishes { get; init; } = [];
@@ -85,6 +98,9 @@ internal sealed record PlannerData
     public static string DayKey(DateOnly day) => $"day-{day:yyyy-MM-dd}";
     public static string PriorityKey(bool done) => done ? "priority-done" : "priority";
     public static string WishKey(bool done) => done ? "wishes-done" : "wishes";
+    public IEnumerable<Wish> OrderedWishes(bool done) =>
+        Ordered(WishKey(done), Wishes.Where(item => item.IsDone == done).Reverse());
+
     public static string WritingKey(bool journal, Guid? fileId) =>
         (journal ? "journal/" : "ideas/") + (fileId?.ToString() ?? "root");
 

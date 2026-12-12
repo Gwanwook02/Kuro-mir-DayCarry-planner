@@ -5,7 +5,7 @@ using System.Windows.Controls;
 
 namespace Planner;
 
-internal sealed class TextWorkspace : Grid
+internal sealed partial class TextWorkspace : Grid
 {
     private readonly MainWindow _main;
     private readonly PlannerStore _store;
@@ -22,6 +22,8 @@ internal sealed class TextWorkspace : Grid
     private readonly TextBlock _created = Ui.Text("", "MutedText", 12);
     private readonly TextBlock _metadata = Ui.Text("", "MutedText", 12);
     private readonly TextBlock _body = Ui.Text("", fontSize: 14);
+    private readonly TextBlock _location = Ui.Text("", "MutedText", 12);
+    private WritingTree _tree;
     private readonly TextBlock _status = Ui.Text("", "MutedText", 12);
     private readonly Border _rail;
     private readonly Border _detail;
@@ -37,6 +39,7 @@ internal sealed class TextWorkspace : Grid
         _main = main;
         _store = store;
         _journal = journal;
+        _tree = new WritingTree(store.Data, journal);
         ColumnDefinitions.Add(new ColumnDefinition());
         ColumnDefinitions.Add(new ColumnDefinition());
         RowDefinitions.Add(new RowDefinition());
@@ -123,6 +126,7 @@ internal sealed class TextWorkspace : Grid
         AutomationProperties.SetAutomationId(_list, "WritingList");
         var records = new Grid();
         records.Children.Add(_list);
+        EnableTreeMoves(records);
         _listEmpty.Margin = new Thickness(5, 7, 3, 0);
         _listEmpty.VerticalAlignment = VerticalAlignment.Top;
         _listEmpty.TextWrapping = TextWrapping.Wrap;
@@ -143,6 +147,11 @@ internal sealed class TextWorkspace : Grid
         actions.Children.Add(ReadingAction("삭제", "WritingDelete", DeleteSelection));
         var header = Ui.Header(_heading, actions);
         header.Margin = new Thickness(0);
+        _location.Margin = new Thickness(0, 0, 0, 8);
+        _location.TextWrapping = TextWrapping.Wrap;
+        ThemeManager.Prose(_heading);
+        ThemeManager.Prose(_body);
+        _article.Children.Add(_location);
         _article.Children.Add(header);
         var byline = new WrapPanel { Margin = new Thickness(0, 4, 0, 15) };
         byline.Children.Add(_created);
@@ -172,7 +181,7 @@ internal sealed class TextWorkspace : Grid
         var button = Ui.Button(label, click, "QuietButton");
         button.Padding = new Thickness(7, 4, 7, 4);
         button.VerticalAlignment = VerticalAlignment.Top;
-        button.Foreground = Ui.Brush("Accent");
+        button.Foreground = Ui.Brush("ActionInk");
         AutomationProperties.SetName(button, label);
         AutomationProperties.SetAutomationId(button, id);
         return button;
@@ -209,15 +218,14 @@ internal sealed class TextWorkspace : Grid
 
     private IEnumerable<WritingEntry> MatchingRecords()
     {
-        if (!_journal) return _store.Data.Ideas.Reverse();
+        if (!_journal) return _store.Data.Ideas;
         var query = _search.Text.Trim();
         var project = _projects.SelectedIndex > 0 ? (string)_projects.SelectedItem : null;
         var tag = _tags.SelectedIndex > 0 ? (string)_tags.SelectedItem : null;
         return _store.Data.Journal
             .Where(entry => project is null || entry.Project.Equals(project, StringComparison.OrdinalIgnoreCase))
             .Where(entry => tag is null || entry.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
-            .Where(entry => entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase) || entry.Body.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(entry => entry.Date).ThenByDescending(entry => entry.CreatedAt);
+            .Where(entry => entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase) || entry.Body.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
     private void CreateFile()
@@ -237,25 +245,34 @@ internal sealed class TextWorkspace : Grid
     {
         if (_updating) return;
         preferred ??= Selected?.Id;
-        var records = MatchingRecords().ToLookup(entry => entry.FileId);
+        _tree = new WritingTree(_store.Data, _journal);
+        var records = MatchingRecords().ToDictionary(entry => entry.Id);
         _updating = true;
         try
         {
             _list.Items.Clear();
-            foreach (var file in WorkspaceFiles)
+            _treeRows.Clear();
+            void AddChildren(Guid? parent, int depth)
             {
-                _list.Items.Add(BuildFileHeader(file));
-                if (file.Open) AddRecordRows(file.Id, records[file.Id]);
+                foreach (var node in _tree.Children(parent))
+                {
+                    if (node is WritingEntry && !records.ContainsKey(node.Id)) continue;
+                    var row = node is WritingFile file ? BuildFileHeader(file) : BuildArticleRow((WritingEntry)node);
+                    ConfigureTreeRow(row, node, depth);
+                    _treeRows.Add(node.Id, row);
+                    _list.Items.Add(row);
+                    if (node is WritingFile { Open: true }) AddChildren(node.Id, depth + 1);
+                }
             }
-            AddRecordRows(null, records[null]);
-            RestoreSelection(records.SelectMany(bucket => bucket).FirstOrDefault(entry => entry.Id == preferred));
+            AddChildren(null, 0);
+            RestoreSelection(preferred is Guid id ? records.GetValueOrDefault(id) : null);
         }
         finally { _updating = false; }
         ShowSelection();
         if (_list.SelectedItem is { } selected) _list.ScrollIntoView(selected);
     }
 
-    private ListBoxItem BuildFileHeader(WritingFile file)
+    private WritingRow BuildFileHeader(WritingFile file)
     {
         var button = ReadingAction(file.Name, "WritingFile", () =>
         {
@@ -276,36 +293,25 @@ internal sealed class TextWorkspace : Grid
         button.Content = label;
         button.HorizontalContentAlignment = HorizontalAlignment.Left;
         AutomationProperties.SetHelpText(button, file.Open ? "펼쳐짐" : "접힘");
-        var header = new ListBoxItem { Content = button, HorizontalContentAlignment = HorizontalAlignment.Stretch, Focusable = false };
+        var header = new WritingRow { Content = button, HorizontalContentAlignment = HorizontalAlignment.Stretch, Focusable = false };
         AutomationProperties.SetName(header, file.Name);
         return header;
     }
 
-    private void AddRecordRows(Guid? fileId, IEnumerable<WritingEntry> records)
+    private static WritingRow BuildArticleRow(WritingEntry entry)
     {
-        var key = PlannerData.WritingKey(_journal, fileId);
-        var group = _store.Data.Ordered(key, records).ToArray();
-        var sort = SortableRows.For(key, group, _main, _main, () => RefreshList());
-        foreach (var entry in group)
-        {
-            var title = Ui.Text(entry.Title);
-            title.TextWrapping = TextWrapping.Wrap;
-            var date = Ui.Text(CreationLabel(entry.CreatedOn, compact: true), "MutedText", 12);
-            date.Margin = new Thickness(0, 2, 0, 0);
-            AutomationProperties.SetAutomationId(date, "WritingRowCreatedOn");
-            var labels = new StackPanel();
-            labels.Children.Add(title);
-            labels.Children.Add(date);
-            var row = new ListBoxItem
-            {
-                Content = sort.Row(entry.Id, labels), Tag = entry,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Margin = new Thickness(fileId.HasValue ? 18 : 0, 0, 0, 0)
-            };
-            AutomationProperties.SetName(row, entry.Title);
-            AutomationProperties.SetHelpText(row, date.Text);
-            _list.Items.Add(row);
-        }
+        var title = Ui.Text(entry.Title);
+        title.TextWrapping = TextWrapping.Wrap;
+        var date = Ui.Text(CreationLabel(entry.CreatedOn, compact: true), "MutedText", 12);
+        date.Margin = new Thickness(0, 2, 0, 0);
+        AutomationProperties.SetAutomationId(date, "WritingRowCreatedOn");
+        var labels = new StackPanel();
+        labels.Children.Add(title);
+        labels.Children.Add(date);
+        var row = new WritingRow { Content = labels, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(row, entry.Title);
+        AutomationProperties.SetHelpText(row, date.Text);
+        return row;
     }
 
     private void RestoreSelection(WritingEntry? preferred)
@@ -338,6 +344,8 @@ internal sealed class TextWorkspace : Grid
         SetStatus("");
         if (entry is null) return;
         _heading.Text = entry.Title;
+        _location.Text = (_journal ? "개발 일지" : "아이디어") +
+            (entry.FileId.HasValue ? "  /  " + _tree.Path(entry.FileId) : "");
         _created.Text = CreationLabel(entry.CreatedOn);
         _body.Text = entry.Body;
         var parts = new List<string>();
@@ -359,7 +367,7 @@ internal sealed class TextWorkspace : Grid
     private void OpenEditor(WritingEntry? entry)
     {
         var editor = new WritingEditor(_main, _journal, entry, _main.Save);
-        editor.SetFiles(WorkspaceFiles, entry is null ? _activeFile : entry.FileId);
+        editor.SetFiles(_tree, entry is null ? _activeFile : entry.FileId);
         _editor = editor;
         try
         {
