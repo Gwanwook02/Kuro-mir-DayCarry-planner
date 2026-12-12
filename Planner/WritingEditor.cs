@@ -26,13 +26,13 @@ internal sealed class WritingEditor : PlannerDialog
     private readonly FrameworkElement _fileField;
     private Guid? _originalFile;
     public Guid? SelectedFile => (_files.SelectedItem as ComboBoxItem)?.Tag as Guid?;
-    public void SetFiles(IEnumerable<WritingFile> files,Guid? selected)
+    public void SetFiles(WritingTree tree,Guid? selected)
     {
-        _files.Items.Add(new ComboBoxItem {Content="미분류"});
+        _files.Items.Add(new ComboBoxItem {Content="최상위"});
         _files.SelectedIndex=0;
-        foreach(var file in files)
+        foreach(var file in tree.Destinations())
         {
-            var option=new ComboBoxItem { Content=file.Name,Tag=file.Id };
+            var option=new ComboBoxItem { Content=tree.Path(file.Id),Tag=file.Id };
             _files.Items.Add(option);
             if(file.Id==selected) _files.SelectedItem=option;
         }
@@ -49,6 +49,8 @@ internal sealed class WritingEditor : PlannerDialog
         : base(owner, journal ? (entry is null ? "새 일지" : "일지 수정") : (entry is null ? "새 아이디어" : "아이디어 수정"),
             440, journal ? 535 : 365)
     {
+        ThemeManager.Prose(_title);
+        ThemeManager.Prose(_body);
         _journal = journal;
         _entry = entry;
         _save = save;
@@ -97,7 +99,7 @@ internal sealed class WritingEditor : PlannerDialog
         {
             var template = Ui.Button("양식 불러오기", ApplyJournalTemplate, "QuietButton");
             template.Padding = new Thickness(6, 2, 6, 2);
-            template.Foreground = Ui.Brush("Accent");
+            template.Foreground = Ui.Brush("ActionInk");
             AutomationProperties.SetAutomationId(template, "WritingTemplate");
             var header = Ui.Header(bodyLabel, template);
             header.Margin = new Thickness(0, 0, 0, 3);
@@ -133,7 +135,7 @@ internal sealed class WritingEditor : PlannerDialog
             form.Children.Add(TextWorkspace.Field("도구·기술 태그", _tags, "WritingTags"));
         }
 
-        _error.Foreground = Ui.Brush("Accent");
+        _error.Foreground = Ui.Brush("ActionInk");
         _error.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetAutomationId(_error, "WritingError");
         AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Assertive);
@@ -191,7 +193,10 @@ internal sealed class WritingEditor : PlannerDialog
         var saved = _save(data =>
         {
             var stamp = _entry is null ? _clock.GetLocalNow() : _entry.CreatedAt;
-            data = data.SetFileOpen(fileId, true);
+            var tree = new WritingTree(data, _journal);
+            data = _entry is not null && _entry.FileId != fileId
+                ? tree.Move(_entry, fileId)
+                : tree.OpenPath(fileId, data);
             if (!_journal) return data.Put(new Idea(EntryId, title, body, stamp) { FileId = fileId });
             var tags = draft.Tags.Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

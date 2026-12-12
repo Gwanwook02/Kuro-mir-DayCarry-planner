@@ -8,4 +8,9 @@
     <AssemblyName>MySchedule</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="theme-tokens.json" LogicalName="Planner.ThemeTokens" />
+    <Resource Include="Fonts\*.ttf" />
+    <Content Include="Fonts\*-License.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

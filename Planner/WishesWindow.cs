@@ -46,8 +46,7 @@ internal sealed class WishesWindow : PlannerDialog
     {
         _items.Children.Clear();
         var key = PlannerData.WishKey(_done);
-        var wishes = _store.Data.Wishes.Where(item => item.IsDone == _done).Reverse();
-        var items = _store.Data.Ordered(key, wishes).ToArray();
+        var items = _store.Data.OrderedWishes(_done).ToArray();
         var sort = SortableRows.For(key, items, _main, this, Render);
         foreach (var item in items)
         {
@@ -56,32 +55,29 @@ internal sealed class WishesWindow : PlannerDialog
             var body = Ui.Text(item.Body, "MutedText");
             body.TextWrapping = TextWrapping.Wrap;
             body.Margin = new Thickness(0, 5, 0, 0);
-            var state = Ui.Button(_done ? "진행 중으로" : "완료", () =>
-            {
-                if (_main.Save(data => data.Put(item with { IsDone = !_done }), this)) Render();
-            });
+            var state = Ui.Button(_done ? "진행 중으로" : "완료", () => Update(item with { IsDone = !_done }));
             var block = new StackPanel { Margin = new Thickness(0, 2, 0, 3) };
             var header = new DockPanel();
             if (item.Subtasks.Length > 0)
-                SubtaskThread.AddToggle(header, item.Title, item.SubtasksExpanded, () =>
-                {
-                    if (_main.Save(data => data.Put(item with { SubtasksExpanded = !item.SubtasksExpanded }), this)) Render();
-                });
+                SubtaskThread.AddToggle(header, item.Title, item.SubtasksExpanded,
+                    () => Update(item with { SubtasksExpanded = !item.SubtasksExpanded }));
             header.Children.Add(title);
             block.Children.Add(header);
             if (item.Body.Length > 0) block.Children.Add(body);
             if (item.SubtasksExpanded)
-                SubtaskThread.AddSteps(block, item.Subtasks, (id, done) =>
-                {
-                    var steps = item.Subtasks.Select(s => s.Id == id ? s with { IsDone = done } : s).ToArray();
-                    _main.Save(data => data.Put(item with { Subtasks = steps }), this);
-                    Render();
-                });
+                SubtaskThread.AddSteps(block, item.Subtasks, steps => Update(item with { Subtasks = steps }));
             block.Children.Add(Ui.Actions(Ui.Button("수정", () => Edit(item), "QuietButton"), state));
             _items.Children.Add(Ui.Row(sort.Row(item.Id,block)));
         }
         if (_items.Children.Count == 0)
             _items.Children.Add(Ui.Text(_done ? "완료된 항목이 없습니다." : "진행 중인 항목이 없습니다.", "MutedText"));
+    }
+
+    private bool Update(Wish item)
+    {
+        if (!_main.Save(data => data.Put(item), this)) return false;
+        Render();
+        return true;
     }
 
     private void Edit(Wish? item)
@@ -104,7 +100,7 @@ internal sealed class WishEditor : PlannerDialog
         fields.Children.Add(Ui.Field("내용", body));
         fields.Children.Add(subtasks);
         var error = Ui.Text("", "MutedText");
-        error.Foreground = Ui.Brush("Accent");
+        error.Foreground = Ui.Brush("ActionInk");
         var save = Ui.Button("저장", () =>
         {
             if (string.IsNullOrWhiteSpace(title.Text))

@@ -24,7 +24,7 @@ if ($DisableStartup) {
 
 $projectPath = Join-Path $PSScriptRoot 'Planner\Planner.csproj'
 $publishFolder = Join-Path $PSScriptRoot 'Planner\bin\Release\net8.0-windows\publish'
-dotnet publish $projectPath -c Release -o $publishFolder --nologo -p:NuGetAudit=false
+dotnet publish $projectPath -c Release -o $publishFolder --nologo -p:NuGetAudit=false -clp:Summary
 if ($LASTEXITCODE -ne 0) {
     throw "일정관리 앱 빌드가 실패했습니다. 종료 코드 $LASTEXITCODE"
 }
