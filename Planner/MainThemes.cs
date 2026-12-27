@@ -10,6 +10,10 @@ namespace Planner;
 public partial class MainWindow
 {
     private ThemeSettings? _beforeThemeEdit;
+    private readonly SolidColorBrush _surface = new();
+    private readonly SolidColorBrush _weekendFill = new();
+    private readonly SolidColorBrush _todayFill = new();
+    private readonly SolidColorBrush _paneFill = new();
     private sealed record ThemeChoice(string Id, string Name)
     {
         public override string ToString() => Name;
@@ -30,6 +34,34 @@ public partial class MainWindow
         CalendarPane.SizeChanged += (_,e) => { var radius = ThemeManager.Ui.PaneCornerRadius; CalendarPane.Clip = radius > 0 ? new RectangleGeometry(new Rect(e.NewSize), radius, radius) : null; };
         SourceInitialized += (_, _) => ApplyBackdrop();
         ApplyThemeLayout();
+    }
+
+    private void BeginTransparency(object sender, RoutedEventArgs e)
+    {
+        TransparencySlider.Value = _layout.BackgroundTransparency;
+        ShowOptionsPage(TransparencyPage, TransparencySlider);
+    }
+
+    private void PreviewTransparency(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+        ApplyTransparency((int)Math.Round(e.NewValue));
+
+    private void ApplyTransparency(int percent)
+    {
+        TransparencyValue.Text = $"{percent}%";
+        SavedTransparency.Text = $"{_layout.BackgroundTransparency}%";
+        // Paint the surface once. Only tinted areas need a second layer.
+        _surface.Opacity = 1 - percent / 100d;
+        _weekendFill.Opacity = percent == 0 ? 1 : .3;
+        _todayFill.Opacity = percent == 0 ? 1 : .6;
+        _paneFill.Opacity = percent == 0 ? 1 : ThemeManager.Ui.Id == "instrument" ? .25 : 0;
+    }
+
+    private void SaveTransparency(object sender, RoutedEventArgs e)
+    {
+        var saved = _layout with { BackgroundTransparency = (int)Math.Round(TransparencySlider.Value) };
+        if (saved != _layout && !Save(data => data with { Layout = saved }, this)) return;
+        _layout = saved;
+        CloseOptions(true);
     }
 
     private void BeginTheme(object sender, RoutedEventArgs e)
@@ -74,6 +106,12 @@ public partial class MainWindow
     private void ApplyThemeLayout()
     {
         var spec = ThemeManager.Ui;
+        _surface.Color = ((SolidColorBrush)Ui.Brush("AgendaSurface")).Color;
+        _weekendFill.Color = ((SolidColorBrush)Ui.Brush("AgendaWeekend")).Color;
+        _todayFill.Color = ((SolidColorBrush)Ui.Brush("AgendaCurrent")).Color;
+        _paneFill.Color = ((SolidColorBrush)Ui.Brush(spec.Id == "instrument" ? "WellBackground" : "AgendaSurface")).Color;
+        Background = _surface;
+        ApplyTransparency(_layout.BackgroundTransparency);
         bool rail = spec.LayoutMode == "left-rail";
         var host = rail ? (Panel)RailHost : TopBar;
         if (Tabs.Parent != host)
@@ -92,7 +130,7 @@ public partial class MainWindow
             if (label.Text == "토") label.Foreground = Ui.Brush("AgendaSaturday");
         }
         CalendarFrame.CornerRadius = new CornerRadius(spec.PaneCornerRadius);
-        CalendarFrame.Background = Ui.Brush(spec.Id == "instrument" ? "WellBackground" : "AgendaSurface");
+        CalendarFrame.Background = _paneFill;
         CalendarFrame.BorderBrush = Ui.Brush("Rule");
         CalendarFrame.BorderThickness = new Thickness(spec.PaneGap > 0 ? spec.BorderThickness : 0);
         CalendarPane.Clip = spec.PaneCornerRadius > 0 ? new RectangleGeometry(new Rect(CalendarPane.RenderSize), spec.PaneCornerRadius, spec.PaneCornerRadius) : null;
@@ -101,7 +139,7 @@ public partial class MainWindow
             border.CornerRadius = new CornerRadius(spec.PaneCornerRadius);
             border.BorderThickness = spec.PaneGap > 0 ? new Thickness(spec.BorderThickness) :
                 new Thickness(spec.MajorDividerThickness, border == WishesDivider ? spec.MajorDividerThickness : 0, 0, 0);
-            border.Background = Ui.Brush(spec.Id == "instrument" ? "WellBackground" : "AgendaSurface");
+            border.Background = _paneFill;
             border.Effect = spec.Shadow is "hard-offset-4px-0blur" or "soft-window" or "dwm-mica-layered" ?
                 new DropShadowEffect { Color = ((SolidColorBrush)Ui.Brush("HardShadow")).Color,
                     BlurRadius = spec.Id == "neotactile" ? 0 : 8, ShadowDepth = 4, Opacity = .6 } : null;

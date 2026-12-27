@@ -4,7 +4,7 @@ using System.Text;
 
 namespace PlannerQa;
 
-internal sealed class PrivateDesktop : IDisposable
+internal sealed partial class PrivateDesktop : IDisposable
 {
     public string Name { get; } = "PlannerQA_" + Guid.NewGuid().ToString("N");
     private readonly IntPtr handle;

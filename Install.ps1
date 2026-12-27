@@ -23,8 +23,10 @@ if ($DisableStartup) {
 }
 
 $projectPath = Join-Path $PSScriptRoot 'Planner\Planner.csproj'
-$publishFolder = Join-Path $PSScriptRoot 'Planner\bin\Release\net8.0-windows\publish'
-dotnet publish $projectPath -c Release -o $publishFolder --nologo -p:NuGetAudit=false -clp:Summary
+$publishFolder = Join-Path $PSScriptRoot 'Planner\bin\Release\net10.0-windows\publish-folder-backup'
+$dotnet = Join-Path $PSScriptRoot '.tools\dotnet\dotnet.exe'
+if (-not (Test-Path -LiteralPath $dotnet)) { $dotnet = 'dotnet' }
+& $dotnet publish $projectPath -c Release -r win-x64 --self-contained true -o $publishFolder --nologo -clp:Summary
 if ($LASTEXITCODE -ne 0) {
     throw "일정관리 앱 빌드가 실패했습니다. 종료 코드 $LASTEXITCODE"
 }

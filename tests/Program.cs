@@ -16,6 +16,13 @@ internal static class Program
 {
     private static readonly Dictionary<string, Action<Case>> Scenarios = new()
     {
+        ["security"] = SecurityChecks.Run,
+        ["recovery"] = ReliabilityChecks.Recovery, ["load"] = ReliabilityChecks.Load,
+        ["scaling"] = ReliabilityChecks.Scaling,
+        ["two-stores"] = SyncChecks.TwoStores,
+        ["cloud-ui"] = SyncChecks.Window, ["sync-engine"] = SyncChecks.Engine,
+        ["backup"] = BackupChecks.Run, ["notion"] = NotionChecks.Run,
+        ["folder-backup"] = FolderBackupChecks.Run,
         ["T12"] = ThemeChecks.Axes, ["T13"] = ThemeChecks.Cancel, ["T14"] = ThemeChecks.Restart,
         ["T15"] = ThemeChecks.Pair, ["T16"] = ThemeChecks.Dialogs,
         ["writing-delete"] = ChangeChecks.Deletion, ["wish-steps"] = ChangeChecks.Wishes,
@@ -24,6 +31,8 @@ internal static class Program
         ["journal-moves"] = c => WritingMoveChecks.Moves(c, true), ["idea-moves"] = c => WritingMoveChecks.Moves(c, false),
         ["screenshot"] = CalendarChecks.Screenshot, ["toolbar"] = ShellChecks.Toolbar, ["month"] = ShellChecks.Month,
         ["responsive"] = ShellChecks.Responsive, ["old-default"] = LayoutChecks.OldDefault,
+        ["desktop"] = LayoutChecks.Desktop,
+        ["stacking"] = StackingChecks.Run,
         ["layout-cancel"] = LayoutChecks.Cancel, ["layout-save"] = LayoutChecks.SaveAndReopen,
         ["layout-close"] = LayoutChecks.CloseDraft,
         ["journal"] = RecordChecks.Journal, ["ideas"] = RecordChecks.Ideas,
@@ -38,6 +47,7 @@ internal static class Program
         Console.OutputEncoding = Encoding.UTF8;
         var run = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Parent!.Parent!.Parent!;
         if (!File.Exists(Path.Combine(run.FullName, "source-hashes.json"))) return 64;
+        if (args is ["--published-smoke"]) return PrivateDesktop.SmokeTest(run);
         if (args is ["--isolated-suite", .. var requested])
         {
             if (requested.Any(name => !Scenarios.ContainsKey(name))) return 64;

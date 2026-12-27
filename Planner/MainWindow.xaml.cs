@@ -21,6 +21,8 @@ public partial class MainWindow : Window
     private readonly Border[] _layoutOverlays;
     private SavedLayout _layout;
     private SavedLayout? _beforeEdit;
+    private Point? _positionStart;
+    internal DesktopLayer? Desktop { get; private set; }
     private Point _lastPointer;
     private DateOnly _today = Ui.Today;
     private DateOnly _month;
@@ -28,6 +30,7 @@ public partial class MainWindow : Window
     private bool _followingToday = true;
     private bool _syncingSliders;
     private bool EditingLayout => _beforeEdit is not null;
+    private bool MovingWindow => _positionStart.HasValue;
     private bool CompactAgenda => AgendaCanvas.ActualWidth is > 0 and <= 600;
 
     internal MainWindow(PlannerStore store)
@@ -38,6 +41,7 @@ public partial class MainWindow : Window
         _layout = SavedLayout.ForDisplay(store.Data.Layout);
         ThemeManager.Apply(store.Data.Theme);
         InitializeComponent();
+        TransparencySlider.Maximum = SavedLayout.MaxTransparency;
         RequireDoubleClick(PriorityOpen);
         RequireDoubleClick(WishesOpen);
         _panes = [CalendarPane, PriorityPane, WishesPane];
@@ -51,7 +55,13 @@ public partial class MainWindow : Window
             SizeThemeTabs(e.NewSize.Width);
             BarActions.Margin = new Thickness(0, 0, e.NewSize.Width > 600 ? 7 : 0, 0);
         };
-        SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(this)).AddHook(WindowMessage);
+        SourceInitialized += (_, _) =>
+        {
+            var source = (HwndSource)PresentationSource.FromVisual(this);
+            Desktop = new DesktopLayer(this, source.Handle);
+            source.AddHook(WindowMessage);
+        };
+        Loaded += (_, _) => Desktop?.Pin();
         _journal = new TextWorkspace(this, store, journal: true);
         _ideas = new TextWorkspace(this, store, journal: false);
         foreach (var weekday in new[] { "일", "월", "화", "수", "목", "금", "토" })
@@ -71,7 +81,8 @@ public partial class MainWindow : Window
         _clock.Start();
         Activated += (_, _) => { UpdateToday(); RenderSidebars(); };
         Deactivated += (_, _) => CloseOptions();
-        Closed += (_, _) => { _clock.Stop(); _priorityExpiry.Stop(); };
+        Closed += (_, _) => { Desktop?.Dispose(); _clock.Stop(); _priorityExpiry.Stop(); };
+        InitializeSync();
     }
 
     internal bool Save(Func<PlannerData, PlannerData> change, Window owner)
@@ -185,10 +196,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowOptionsPage(StackPanel page, Button focus)
+    private void ShowOptionsPage(StackPanel page, Control focus)
     {
         MenuSurface.Visibility = Visibility.Visible;
-        foreach (var section in new[] { OptionsPage, SettingsPage, LayoutPage, ThemePage })
+        foreach (var section in new[] { OptionsPage, SettingsPage, LayoutPage, ThemePage, TransparencyPage })
             section.Visibility = section == page ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetItemStatus(OptionsButton, "열림");
         focus.Focus();
@@ -208,6 +219,7 @@ public partial class MainWindow : Window
     private void CloseOptions(bool restoreFocus = false)
     {
         if (MenuSurface.Visibility != Visibility.Visible) return;
+        if (TransparencyPage.IsVisible) ApplyTransparency(_layout.BackgroundTransparency);
         RollbackTheme();
         MenuSurface.Visibility = Visibility.Collapsed;
         AutomationProperties.SetItemStatus(OptionsButton, string.Empty);
@@ -223,8 +235,17 @@ public partial class MainWindow : Window
 
     private void HandleWindowKey(object sender, KeyEventArgs e)
     {
+        // Also reachable when a desktop icon happens to overlap the menu button.
+        if (e.Key == Key.M && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)
+            && !MovingWindow && !EditingLayout)
+        {
+            BeginPosition(this, e);
+            e.Handled = true;
+            return;
+        }
         if (e.Key != Key.Escape) return;
-        if (EditingLayout) CancelLayout(this, new RoutedEventArgs());
+        if (MovingWindow) CancelPosition(this, e);
+        else if (EditingLayout) CancelLayout(this, new RoutedEventArgs());
         else if (MenuSurface.IsVisible) CloseOptions(restoreFocus: true);
         else return;
         e.Handled = true;
@@ -241,9 +262,7 @@ public partial class MainWindow : Window
     private void SaveLayout(object sender, RoutedEventArgs e)
     {
         if (!EditingLayout) return;
-        var saved = _layout with { Window = new Pane(Left, Top, Width, Height) };
-        if (!Save(data => data with { Layout = saved }, this)) return;
-        _layout = saved;
+        if (!SaveWindowBounds()) return;
         _beforeEdit = null;
         SetLayoutControls(false);
     }
@@ -260,6 +279,8 @@ public partial class MainWindow : Window
 
     private void SetLayoutControls(bool editing)
     {
+        if (editing) Desktop?.Unpin();
+        else Desktop?.Pin();
         WindowGrip.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
         Tabs.IsEnabled = MonthNavigation.IsEnabled = !editing;
         WindowMoveArea.Cursor = editing ? Cursors.SizeAll : null;
@@ -389,16 +410,81 @@ public partial class MainWindow : Window
         ArrangePanes();
     }
 
+    private bool SaveWindowBounds()
+    {
+        var saved = _layout with { Window = new Pane(Left, Top, Width, Height) };
+        if (!Save(data => data with { Layout = saved }, this)) return false;
+        _layout = saved;
+        return true;
+    }
+
+    private void BeginPosition(object sender, RoutedEventArgs e)
+    {
+        CloseOptions();
+        _positionStart = new Point(Left, Top);
+        Desktop?.Unpin();
+        PositionLayer.Visibility = Visibility.Visible;
+        CancelPositionButton.Focus();
+    }
+
+    private void CancelPosition(object sender, RoutedEventArgs e)
+    {
+        if (_positionStart is not { } start) return;
+        Left = start.X;
+        Top = start.Y;
+        EndPosition();
+    }
+
+    private void SavePosition(object sender, RoutedEventArgs e)
+    {
+        if (MovingWindow && SaveWindowBounds()) EndPosition();
+    }
+
+    private void EndPosition()
+    {
+        _positionStart = null;
+        PositionLayer.Visibility = Visibility.Collapsed;
+        OptionsButton.Focus();
+        Desktop?.Pin();
+    }
+
+    private void PositionKeyDown(object sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Left: Left--; break;
+            case Key.Right: Left++; break;
+            case Key.Up: Top--; break;
+            case Key.Down: Top++; break;
+            default: return;
+        }
+        KeepPositionVisible();
+        e.Handled = true;
+    }
+
+    private void KeepPositionVisible()
+    {
+        var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (area.Width == SystemParameters.PrimaryScreenWidth && area.Height == SystemParameters.PrimaryScreenHeight)
+            area = SystemParameters.WorkArea;
+        Left = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - ActualWidth));
+        Top = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - ActualHeight));
+    }
+
     private void MoveWindow(object sender, MouseButtonEventArgs e)
     {
-        if (EditingLayout && e.LeftButton == MouseButtonState.Pressed) DragMove();
+        if ((!EditingLayout && !MovingWindow) || e.LeftButton != MouseButtonState.Pressed || Ui.StartedOnButton(e.OriginalSource)) return;
+        DragMove();
+        if (MovingWindow) KeepPositionVisible();
     }
 
     private IntPtr WindowMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        Desktop?.WindowMessage(message, lParam);
         const int wmSysCommand = 0x112;
         var command = wParam.ToInt64() & 0xfff0;
-        if (message == wmSysCommand && !EditingLayout && command is 0xf000 or 0xf010 or 0xf030)
+        if (message == wmSysCommand && !EditingLayout && (command is 0xf000 or 0xf030 || command == 0xf010 && !MovingWindow))
             handled = true;
         return IntPtr.Zero;
     }

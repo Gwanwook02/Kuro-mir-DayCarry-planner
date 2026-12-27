@@ -120,7 +120,7 @@ internal static class CalendarChecks
             Visible<Button>(Cell(c.Main, Today)).Any(b => AName(b).Contains("더 보기")), "1024-DIP real schedule includes synthetic events, overflow and wishes");
         int width = (int)Math.Round(root.ActualWidth), height = (int)Math.Round(root.ActualHeight);
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(root);
+        bitmap.Render(c.Main);
         var pixels = new int[width * height];
         bitmap.CopyPixels(pixels, width * 4, 0);
         var file = Path.Combine(c.Folder, "schedule-1024.png");

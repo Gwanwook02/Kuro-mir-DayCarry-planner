@@ -23,7 +23,7 @@ public partial class App : Application
         {
             Shutdown();
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             MessageBox.Show($"일정관리 기록을 열 수 없습니다.\n{directory}\n\n{error.Message}", "나만의 일정관리",
                 MessageBoxButton.OK, MessageBoxImage.Error);

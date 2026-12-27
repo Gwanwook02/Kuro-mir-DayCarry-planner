@@ -1,4 +1,4 @@
-﻿param([switch]$Run, [string[]]$Scenario = @())
+﻿param([switch]$Run, [string[]]$Scenario = @(), [switch]$PublishedSmoke)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $projectRoot = (Get-Item -LiteralPath $root).Parent.FullName
@@ -47,24 +47,45 @@ $vars = @{
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1';
     DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = '1'; DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = '0';
     DOTNET_GENERATE_ASPNET_CERTIFICATE = '0'; MSBUILDDISABLENODEREUSE = '1'; TEMP = $scratch; TMP = $scratch
+    DOTNET_CLI_USE_MSBUILD_SERVER = '0'
 }
+$dotnet = Join-Path $projectRoot '.tools\dotnet\dotnet.exe'
+if (Test-Path -LiteralPath $dotnet) {
+    $vars.DOTNET_ROOT = [IO.Path]::GetDirectoryName($dotnet)
+    $vars.DOTNET_ROOT_X64 = $vars.DOTNET_ROOT
+} else { $dotnet = 'dotnet' }
 $previous = @{}
 foreach ($key in $vars.Keys) {
     $previous[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
     [Environment]::SetEnvironmentVariable($key, $vars[$key], 'Process')
 }
+if (-not ('PlannerQa.WorkerMode' -as [type])) {
+    Add-Type -Namespace PlannerQa -Name WorkerMode -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern uint GetErrorMode();
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
+'@
+}
+# Limit native error dialogs to the test process tree. Keep failures visible
+# in the test report and exit code. Restore the shell's original mode below.
+$originalMode = [PlannerQa.WorkerMode]::GetErrorMode()
+[void][PlannerQa.WorkerMode]::SetErrorMode($originalMode -bor 0x0003)
 Push-Location -LiteralPath $checks
 try {
-    & dotnet restore PlannerAcceptance.csproj --configfile $config -p:NuGetAudit=false --verbosity quiet
+    & $dotnet restore PlannerAcceptance.csproj --configfile $config -p:NuGetAudit=false --verbosity quiet
     if ($LASTEXITCODE -ne 0) { throw 'Offline restore failed.' }
-    & dotnet build PlannerAcceptance.csproj --no-restore --configuration Release -p:UseSharedCompilation=false --verbosity minimal
+    & $dotnet build PlannerAcceptance.csproj --no-restore --configuration Release -p:UseSharedCompilation=false --verbosity minimal
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
     Write-Output "Source snapshot and build: $runRoot"
     if ($Run) {
-        & (Join-Path $checks 'bin\Release\net8.0-windows\PlannerAcceptance.exe') --isolated-suite @Scenario
+        & (Join-Path $checks 'bin\Release\net10.0-windows\PlannerAcceptance.exe') --isolated-suite @Scenario
         if ($LASTEXITCODE -ne 0) { throw "Acceptance failures. See $runRoot\results.txt" }
     }
+    if ($PublishedSmoke) {
+        & (Join-Path $checks 'bin\Release\net10.0-windows\PlannerAcceptance.exe') --published-smoke
+        if ($LASTEXITCODE -ne 0) { throw "Published smoke failed. See $runRoot\published.txt" }
+    }
 } finally {
+    [void][PlannerQa.WorkerMode]::SetErrorMode($originalMode)
     Pop-Location
     foreach ($key in $vars.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key], 'Process') }
 }
