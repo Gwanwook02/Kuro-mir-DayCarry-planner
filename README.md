@@ -14,7 +14,7 @@
 
 ## 미리보기
 
-시연 영상은 아직 준비 중입니다. 주요 화면과 사용 흐름을 정리한 뒤 이 섹션에 추가할 예정입니다.
+https://github.com/user-attachments/assets/4cb03168-2637-4dd6-a949-155a208c98a7
 
 ## 다운로드 및 실행
 
@@ -105,6 +105,10 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 
 ## 업데이트 내역
 
+### 2026-12-27
+
+- **README:** 앱 사용 시연 영상을 미리보기에 추가했습니다.
+
 ### 2026-12-12
 
 - **테마:** 색상 모드 3종, UI 테마 10종, 글꼴 테마 10종을 각각 선택할 수 있도록 추가했습니다.
@@ -126,7 +130,7 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 
 ## 향후 업데이트
 
-- 주요 화면 스크린샷과 **앱 사용 시연 영상** 추가
+- 주요 화면 스크린샷 추가
 - Windows 실행 확인 후 배포 파일과 설치 안내 정리
 - 로컬 저장 및 개인 데이터 처리의 보안 검토와 보완
 - 실제 사용 중 발견한 문제와 개선 사항을 개발하면서 문서에 반영
