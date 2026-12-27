@@ -6,7 +6,7 @@
 
 월간 일정, 우선 할 일, 하고 싶은 일, 개발 일지, 아이디어를 한곳에 모은 Windows용 개인 플래너입니다.
 
-**Windows · C# / WPF · .NET 8 · 개발 중인 프로토타입**
+**Windows · C# / WPF · .NET 10 · 개발 중인 프로토타입**
 
 [미리보기](#미리보기) · [다운로드 및 실행](#다운로드-및-실행) · [주요 기능](#주요-기능) · [개발 및 기술 문서](#개발-및-기술-문서) · [업데이트 내역](#업데이트-내역) · [향후 업데이트](#향후-업데이트)
 
@@ -20,20 +20,20 @@
 
 현재는 **소스 코드 기준의 프로토타입**입니다. 별도 배포용 실행 파일은 아직 제공하지 않습니다. Windows에서 소스를 내려받아 직접 빌드할 수 있습니다.
 
-- **빌드 환경:** Windows, .NET 8 SDK
-- **실행 환경:** Windows, .NET 8 데스크톱 런타임
+- **빌드 환경:** Windows, .NET 10 SDK
+- **실행 환경:** Windows x64 (자체 포함 배포 폴더에는 .NET 10 데스크톱 런타임 포함)
 
 저장소 루트에서 PowerShell을 열고 다음 명령을 실행합니다.
 
 ```powershell
-dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8.0-windows\publish
-.\Planner\bin\Release\net8.0-windows\publish\MySchedule.exe
+.\Install.ps1 -BuildOnly
+.\Planner\bin\Release\net10.0-windows\publish-folder-backup\MySchedule.exe
 ```
 
-이 방법은 Windows 시작프로그램에 바로가기를 등록하지 않습니다. 저장소 이름과 달리 실행 파일 이름은 현재 프로젝트 설정에 따라 `MySchedule.exe`입니다.
+`-BuildOnly`는 Windows 시작프로그램에 바로가기를 등록하지 않습니다. 실행 파일 이름은 현재 프로젝트 설정에 따라 `MySchedule.exe`입니다. 실행 파일과 함께 배포 폴더 전체를 유지하세요. 보안 패치가 적용된 SDK로 다시 빌드하면 포함된 런타임도 갱신할 수 있습니다.
 
 > [!WARNING]
-> 현재 버전은 개인 기능 검증용이며 별도의 보안 검토를 거치지 않았습니다. 일정과 메모가 로컬 JSON에 암호화 없이 저장되므로 테스트용 데이터로 사용해 주세요. 비밀번호, API 키, 개인정보가 포함된 실제 일정은 입력하거나 공유하지 마세요.
+> 현재 버전은 개발 중인 프로토타입입니다. 로컬 기록의 접근 권한, 인증 정보 보호 및 암호화 백업 기능을 추가했지만, `planner.json` 자체는 암호화되지 않으며 실계정 Notion 로그인·기기 간 왕복 동기화·공개 연결 서버 배포는 검증되지 않았습니다. 테스트용 데이터로 먼저 사용하고, 실제 일정·인증 정보·백업 파일을 저장소나 이슈에 공유하지 마세요. 자세한 범위와 한계는 [보안 적용 기록](SECURITY.md)을 참고하세요.
 
 ## 주요 기능
 
@@ -55,7 +55,15 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 
 ### 테마와 배치 편집
 
-색상 모드 3종(먹색 야간·종이 주간·슬레이트), UI 테마 10종, 글꼴 테마 10종을 각각 선택할 수 있습니다. 캘린더와 목록 영역의 위치·크기를 조절할 수 있으며, 테마와 배치를 저장하면 다음 실행에도 적용됩니다.
+색상 모드 3종(먹색 야간·종이 주간·슬레이트), UI 테마 10종, 글꼴 테마 10종을 각각 선택할 수 있습니다. 캘린더와 목록 영역의 위치·크기를 조절할 수 있으며, 테마와 배치를 저장하면 다음 실행에도 적용됩니다. 배경 투명도를 별도로 설정할 수 있고, 바탕화면 아이콘과 플래너가 겹치는 상황에서 아이콘 조작을 지원하도록 창 배치를 개선했습니다.
+
+### Notion 동기화
+
+**☰ → 동기화 및 백업**에서 본인의 Notion 페이지를 연결하고 동기화할 기록을 선택할 수 있습니다. 첫 연결·계정 전환·복원 뒤에는 변경 예정 항목을 검토한 후 적용하며, 정상 동작 중에는 시작 시, 변경 후, 설정한 주기에 따라 자동으로 비교합니다. 양쪽에서 동시에 변경한 기록은 충돌 해결 화면에서 보관할 버전을 고를 수 있습니다. 최근 100건의 활동 기록을 확인할 수 있습니다. [Notion 연결 안내](Notion.md) · [OAuth 연결 서버 운영 안내](NotionBroker/README.md)
+
+### 백업·복원 및 휴지통
+
+로컬 자동 백업과 수동 백업을 지원하며, 비밀번호를 설정하면 선택한 폴더에 암호화된 `.daycarry` 백업 사본을 보관할 수 있습니다. 기존 백업을 가져와 병합·덮어쓰기·복사본 추가 방식으로 복원하고, 삭제한 기록은 30일 이내 휴지통에서 되살릴 수 있습니다. 복원 전에는 안전 백업을 만들며, Notion 기록 및 PC 원본에는 백업 암호가 적용되지 않습니다. [이전 Google Drive 백업 안내](GoogleDrive.md)
 
 ## 개발 및 기술 문서
 
@@ -69,6 +77,8 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 - **☰ → 설정 → 테마 설정:** 색상 모드, UI 테마, 글꼴 테마를 선택합니다. 저장하면 적용되고, 취소 또는 Esc로 이전 조합에 돌아갑니다.
 - **☰ → 프로그램 종료:** 앱을 종료합니다.
 - **☰ → 설정 → 배치 편집:** 영역을 옮기거나 크기를 바꿉니다. 저장으로 적용하고, 취소 또는 Esc로 이전 배치로 돌아갑니다.
+- **☰ → 설정 → 배경 투명도:** 배경 투명도를 조절해 적용 또는 취소합니다.
+- **☰ → 동기화 및 백업:** Notion 계정 연결, 동기화 범위·변경 내역 확인, 백업·복원, 휴지통을 관리합니다.
 
 </details>
 
@@ -77,7 +87,7 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 
 | 위치 | 역할 |
 | --- | --- |
-| `Planner/Planner.csproj` | .NET 8 Windows 대상 및 WPF 프로젝트 설정 |
+| `Planner/Planner.csproj` | .NET 10 Windows 대상 및 WPF 프로젝트 설정 |
 | `Planner/App.xaml.cs` | 앱 시작과 로컬 데이터 저장소 초기화 |
 | `Planner/MainWindow.xaml` · `MainWindow.xaml.cs` | 메인 화면, 탭 전환, 배치 편집 |
 | `Planner/MainCalendar.cs` · `ScheduleDialogs.cs` | 월간 캘린더, 일정 편집, 우선 할 일 목록 |
@@ -89,7 +99,13 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 | `Planner/ThemeManager.cs` · `Planner/theme-tokens.json` · `Planner/ThemeCommon.xaml` | 색상, UI, 글꼴 테마 로딩과 공통 스타일 |
 | `Planner/WritingTree.cs` · `Planner/WritingTreeInteraction.cs` | 개발 일지·아이디어의 파일 계층 및 이동 |
 | `Planner/Fonts/` | 앱에 포함된 글꼴 리소스와 라이선스 |
-| `tests/` | Windows에서 실행하는 자동 검수 소스 |
+| `Planner/SyncService.cs` · `SyncEngine.cs` · `SyncMerge.cs` | 동기화 설정, 변경 비교 및 충돌 해결 |
+| `Planner/NotionProvider.cs` · `NotionApi.cs` · `NotionOAuth.cs` | Notion 연동 및 인증 |
+| `Planner/BackupArchive.cs` · `BackupRestore.cs` · `PlannerTrash.cs` | 백업 파일·복원 및 휴지통 |
+| `Planner/CloudContracts.cs` · `PrivateFiles.cs` | 인증 정보 보호 및 로컬 파일 접근 권한 |
+| `Planner/DesktopLayer.cs` · `DesktopIcons.cs` · `DesktopUnderlay.cs` | 바탕화면 창 배치와 아이콘 조작 |
+| `NotionBroker/` | 직접 호스팅하는 ASP.NET Core 10 OAuth 연결 서버 |
+| `tests/` | Windows 자동 검수 및 연결 서버 검수 소스 |
 | `Install.ps1` | 빌드 및 선택적인 Windows 시작프로그램 등록 |
 
 </details>
@@ -97,13 +113,24 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 <details>
 <summary><strong>로컬 데이터와 시작프로그램</strong></summary>
 
-기록과 화면 배치는 기본적으로 `%LOCALAPPDATA%\MySchedule\planner.json`에 저장합니다. 이 버전의 저장 방식은 로컬 파일이며 클라우드 동기화를 제공하지 않습니다. 저장 파일에는 일정 제목, 메모, 작성일 등이 들어갈 수 있으므로 저장소나 이슈에 첨부하지 마세요.
+기록과 화면 배치는 기본적으로 `%LOCALAPPDATA%\MySchedule\planner.json`에 저장합니다. 기본값은 이 PC만 사용하며, Notion 연결은 사용자가 직접 선택합니다. 로컬 기록·백업·비공개 파일은 Windows 사용자 및 SYSTEM 접근 권한으로 보호하며, 인증 정보는 현재 Windows 사용자용 DPAPI로 보호합니다. 기록·인증 정보·개인 백업을 저장소나 이슈에 첨부하지 마세요.
 
 `Install.ps1`을 옵션 없이 실행하면 빌드 후 현재 Windows 사용자의 시작프로그램에 바로가기를 등록합니다. 빌드만 할 때는 위 실행 절차를 사용하고, 기존 자동 시작을 끌 때는 `.\Install.ps1 -DisableStartup`을 사용합니다.
 
 </details>
 
 ## 업데이트 내역
+
+### 2026-12-28
+
+- **동기화:** Notion 연결, 동기화 항목 선택, 변경 비교, 충돌 해결 및 활동 기록을 추가했습니다. 공개 OAuth 연결 서버 소스도 포함합니다.
+- **백업:** 자동·수동 백업, 암호화된 선택 폴더 사본, 백업 가져오기·복원을 추가했습니다. 이전 Drive API 방식은 선택 폴더의 암호화 사본 방식으로 전환했습니다.
+- **휴지통:** 삭제한 기록을 30일 이내에 복구할 수 있도록 추가했습니다.
+- **보안:** Windows 사용자별 파일 접근 제한, DPAPI 인증 정보 보호, AES-GCM 백업 암호화 등 보호 장치를 적용했습니다. 로컬 원본 JSON은 암호화 대상이 아닙니다.
+- **화면:** 배경 투명도와 바탕화면 아이콘 조작·창 겹침 처리를 개선했습니다.
+- **개발 환경:** .NET 10 LTS로 전환하고 Windows x64 자체 포함 빌드, 동기화·백업·보안 검수 소스 및 안내 문서를 정리했습니다.
+
+Windows 검수는 소스로 제공하며, 저장소 루트에서 `.\tests\Run.ps1 -Run`을 실행합니다. 실제 계정 로그인, 두 기기 간 왕복 동기화, 공개 서버 배포는 아직 검증하지 않았습니다.
 
 ### 2026-12-12
 
@@ -128,5 +155,6 @@ dotnet publish .\Planner\Planner.csproj -c Release -o .\Planner\bin\Release\net8
 
 - 주요 화면 스크린샷과 **앱 사용 시연 영상** 추가
 - Windows 실행 확인 후 배포 파일과 설치 안내 정리
-- 로컬 저장 및 개인 데이터 처리의 보안 검토와 보완
+- 실제 Notion 테스트 계정·두 기기 간 동기화 및 연결 서버 검증
+- 로컬 저장, 인증 정보 처리 및 암호화 백업의 지속적인 보안 검토와 보완
 - 실제 사용 중 발견한 문제와 개선 사항을 개발하면서 문서에 반영

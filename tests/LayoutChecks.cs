@@ -1,5 +1,6 @@
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
+using System.Windows.Media.Imaging;
 using static PlannerQa.UiDriver;
 
 namespace PlannerQa;
@@ -50,6 +51,65 @@ internal static class LayoutChecks
             Math.Abs((p[2].Top - p[1].Bottom) - originalVerticalGap * verticalScale) <= 2.5 && p[1].Left > p[2].Left + 2,
             label, $"calendar {p[0]} priority {p[1]} wishes {p[2]}");
     }
+    private static byte CalendarAlpha(MainWindow w)
+    {
+        Settle(w);
+        var bitmap = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(w);
+        var day = Enumerable.Range(1, 14).Select(i => new DateOnly(Today.Year, Today.Month, i))
+            .First(d => d != Today && d.DayOfWeek == DayOfWeek.Wednesday);
+        var point = Center(CalendarChecks.Cell(w, day), w);
+        var pixel = new byte[4];
+        bitmap.CopyPixels(new Int32Rect((int)point.X, (int)point.Y, 1, 1), pixel, 4, 0);
+        return pixel[3];
+    }
+
+    public static void Desktop(Case c)
+    {
+        Seed(c, Custom);
+        var bytes = File.ReadAllBytes(c.StorePath);
+        c.Open();
+        var w = c.Main;
+        var original = Panes(w);
+        var slider = Named<Slider>(w, "TransparencySlider");
+        void Transparency()
+        {
+            Click(w, "OptionsButton");
+            Click(w, "SettingsButton");
+            Click(w, "TransparencyButton");
+        }
+        c.Check(w.AllowsTransparency && CalendarAlpha(w) is >= 190 and <= 192, "Legacy window renders a 25% transparent calendar background");
+        Transparency();
+        c.Check(Reachable(slider, w) && slider.Value == 25 && w.Opacity == 1, "Background slider starts at 25% and leaves the foreground opaque");
+        Pattern<IRangeValueProvider>(slider, PatternInterface.RangeValue).SetValue(0);
+        c.Check(CalendarAlpha(w) == 255, "Zero transparency produces a fully opaque surface");
+        KeyPress(slider, Key.Escape);
+        c.Check(CalendarAlpha(w) is >= 190 and <= 192 && bytes.SequenceEqual(File.ReadAllBytes(c.StorePath)), "Escape reverts preview without a write");
+        Transparency();
+        Pattern<IRangeValueProvider>(slider, PatternInterface.RangeValue).SetValue(40);
+        Click(w, "SaveTransparencyButton");
+        c.Check(CalendarAlpha(w) is >= 152 and <= 154 && Same(original, Panes(w)), "Saving transparency preserves pane geometry");
+        Click(w, "IdeasTab");
+        Click(w, "OptionsButton");
+        Click(w, "PositionButton");
+        var cancel = Named<Button>(w, "CancelPositionButton");
+        c.Check(Reachable(cancel, w) && !Reachable(Named(w, "OptionsButton"), w), "Position mode intercepts clicks on the app");
+        KeyPress(cancel, Key.Right);
+        c.Check(Math.Abs(w.Left - 21) < .6, "Arrow moves the window in position mode");
+        KeyPress(cancel, Key.Escape);
+        c.Check(Math.Abs(w.Left - 20) < .6 && Named(w, "Workspace").IsVisible && !Named(w, "PositionLayer").IsVisible,
+            "Escape restores the position and original tab");
+        Click(w, "OptionsButton");
+        Click(w, "PositionButton");
+        w.Left = 62;
+        w.Top = 81;
+        Click(w, "SavePositionButton");
+        c.Close();
+        c.Open();
+        c.Check(Math.Abs(c.Main.Left - 62) < 1 && Math.Abs(c.Main.Top - 81) < 1 && Same(original, Panes(c.Main))
+            && CalendarAlpha(c.Main) is >= 152 and <= 154, "Position, custom layout and transparency survive restart");
+    }
+
     public static void OldDefault(Case c)
     {
         Seed(c, Old);

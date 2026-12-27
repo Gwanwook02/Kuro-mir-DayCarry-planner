@@ -34,6 +34,13 @@ internal sealed partial class TextWorkspace : Grid
     private WritingEntry? Selected { get; set; }
     public bool HasChanges => _editor?.HasChanges == true;
 
+    public void Reload()
+    {
+        if (!WorkspaceFiles.Any(f => f.Id == _activeFile)) _activeFile = null;
+        RefreshFilters();
+        RefreshList();
+    }
+
     public TextWorkspace(MainWindow main, PlannerStore store, bool journal)
     {
         _main = main;
@@ -441,7 +448,7 @@ internal sealed class DeleteWritingDialog : PlannerDialog
         : base(owner, journal ? "일지 삭제" : "아이디어 삭제", 400, 210, resizable: false)
     {
         MinHeight = Height;
-        var prompt = Ui.Text($"「{title}」 항목을 삭제할까요?");
+        var prompt = Ui.Text($"「{title}」 항목을 삭제할까요?\n휴지통에서 30일 동안 복구할 수 있습니다.");
         prompt.TextWrapping = TextWrapping.Wrap;
         var cancel = Ui.Button("취소", Close, "QuietButton");
         var actions = Ui.Actions(cancel, Ui.Button("삭제", () => DialogResult = true, "AccentButton"));

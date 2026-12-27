@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace Planner;
@@ -60,7 +61,6 @@ public partial class MainWindow
         if (Days.ColumnDefinitions.Count == 0)
         {
             for (var i = 0; i < 7; i++) Days.ColumnDefinitions.Add(new ColumnDefinition());
-            Days.Background = Ui.Brush("AgendaRail");
             AgendaCanvas.SizeChanged += (_, e) => { if (e.WidthChanged) UpdatePriorityDateLabel(); };
         }
         MonthTitle.Text = $"{_month.Year}년 {_month.Month}월";
@@ -79,14 +79,14 @@ public partial class MainWindow
             var column = i % 7;
             var row = i / 7;
             var cell = day is { } date ? BuildDay(date, _store.Data.Ordered(PlannerData.DayKey(date), schedules[date]).ToArray()) : new Border();
-            cell.Background = Ui.Brush(day == _today ? "AgendaCurrent" : column is 0 or 6 ? "AgendaWeekend" : "AgendaSurface");
+            cell.Background = day == _today ? _todayFill : column is 0 or 6 ? _weekendFill : Brushes.Transparent;
             if (day is { } key && ColorPalette.Ink(_store.Data.DayColors.GetValueOrDefault(key)) is { } color)
                 cell.Background = color;
             var theme = ThemeManager.Ui;
             cell.CornerRadius = new CornerRadius(theme.CellCornerRadius);
-            cell.Margin = theme.CellGap > 0 ? new Thickness(theme.CellGap / 2) :
-                new Thickness(column == 0 ? 0 : theme.BorderThickness, 0, 0, 0);
-            cell.BorderThickness = theme.CellGap > 0 ? new Thickness(theme.BorderThickness) : new Thickness(0, theme.BorderThickness, 0, 0);
+            cell.Margin = new Thickness(theme.CellGap / 2);
+            cell.BorderThickness = theme.CellGap > 0 ? new Thickness(theme.BorderThickness) :
+                new Thickness(column == 0 ? 0 : theme.BorderThickness, theme.BorderThickness, 0, 0);
             if (theme.Id == "editorial" && cell is DayCell ledger && column > 0)
                 ledger.AddGuide();
             cell.BorderBrush = Ui.Brush(row == 0 ? "AgendaRule" : "AgendaRail");

@@ -10,6 +10,8 @@ internal readonly record struct Pane(double X, double Y, double Width, double He
 
 internal sealed record SavedLayout(Pane Window, Pane Calendar, Pane Priority, Pane Wishes)
 {
+    public const int MaxTransparency = 65;
+    public int BackgroundTransparency { get; init; } = 25;
     public static readonly SavedLayout Default = Split(default, .72, .56);
 
     public static SavedLayout Split(Pane window, double calendarWidth, double priorityHeight) => new(window,
@@ -19,10 +21,12 @@ internal sealed record SavedLayout(Pane Window, Pane Calendar, Pane Priority, Pa
     public static SavedLayout ForDisplay(SavedLayout? saved)
     {
         if (saved is null) return Default;
+        if (saved.BackgroundTransparency is < 0 or > MaxTransparency)
+            saved = saved with { BackgroundTransparency = Math.Clamp(saved.BackgroundTransparency, 0, MaxTransparency) };
         // A window moved on the old default layout should also get the new flush dividers.
         if (saved.Calendar == new Pane(0, 0, .70, 1) && saved.Priority == new Pane(.711, 0, .289, .625)
             && saved.Wishes == new Pane(.711, .645, .289, .355))
-            return Default with { Window = saved.Window };
+            return Default with { Window = saved.Window, BackgroundTransparency = saved.BackgroundTransparency };
         return saved;
     }
 

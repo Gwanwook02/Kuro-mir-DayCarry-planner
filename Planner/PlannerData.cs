@@ -66,6 +66,7 @@ internal sealed record JournalEntry(Guid Id, DateOnly Date, string Title, string
 internal sealed record PlannerData
 {
     public ThemeSettings? Theme { get; init; }
+    [JsonRequired]
     public int Version { get; init; } = 1;
     public ScheduleItem[] Schedule { get; init; } = [];
     public Wish[] Wishes { get; init; } = [];
@@ -152,11 +153,18 @@ internal sealed record PlannerData
 
 internal sealed class PlannerStore : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, IgnoreReadOnlyProperties = true };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true, IgnoreReadOnlyProperties = true, AllowDuplicateProperties = false
+    };
     private readonly FileStream _lock;
     private readonly string _path;
 
     public PlannerData Data { get; private set; }
+    public string DirectoryPath => Path.GetDirectoryName(_path)!;
+    public DateTime LastWrite => File.GetLastWriteTimeUtc(_path);
+    public event Action<PlannerData, PlannerData>? BeforeReplace;
+    public event Action? Changed;
 
     public PlannerStore(string directory)
     {
@@ -186,23 +194,19 @@ internal sealed class PlannerStore : IDisposable
     {
         if (!File.Exists(_path)) return new PlannerData();
         using var file = File.OpenRead(_path);
-        var data = JsonSerializer.Deserialize<PlannerData>(file, JsonOptions);
-        if (data is null || data.Version != 1)
-            throw new InvalidDataException("지원하지 않는 기록 파일입니다.");
+        var data = JsonSerializer.Deserialize<PlannerData>(file, JsonOptions)
+            ?? throw new InvalidDataException("기록 파일이 비어 있습니다.");
+        CloudJson.Validate(data, localFile: true);
         return data;
     }
 
     public void Update(Func<PlannerData, PlannerData> change)
     {
         var updated = change(Data);
-        var temporary = _path + ".tmp";
-        using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            JsonSerializer.Serialize(file, updated, JsonOptions);
-            file.Flush(flushToDisk: true);
-        }
-        File.Move(temporary, _path, overwrite: true);
+        BeforeReplace?.Invoke(Data, updated);
+        PrivateFiles.Write(_path, file => JsonSerializer.Serialize(file, updated, JsonOptions), overwrite: true);
         Data = updated;
+        Changed?.Invoke();
     }
 
     public void Dispose() => _lock.Dispose();
